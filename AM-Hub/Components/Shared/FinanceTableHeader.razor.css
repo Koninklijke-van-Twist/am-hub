@@ -1,0 +1,15 @@
+thead { background: #00529b; color: white; border-bottom: 2px solid #0099cc; }
+th { padding: 12px; text-align: left; vertical-align: top; border-bottom: 1px solid #c9e5f0; }
+.selection-column { width: 38px; min-width: 38px; }
+input[type=checkbox] { width: 16px; height: 16px; accent-color: #00529b; cursor: pointer; }
+.column-actions { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+button { color: inherit; background: transparent; border: 0; cursor: pointer; font: inherit; font-weight: 700; }
+.sort-column { display: flex; align-items: center; gap: 12px; padding: 0; text-align: left; }
+.sort-column span { color: #bdefff; }
+.add-filter { padding: 0 5px; font-size: 1.15rem; line-height: 1.2; }
+button:hover { color: #bdefff; }
+button:focus-visible { outline: 3px solid #0099cc; outline-offset: 3px; }
+.column-filter { display: flex; align-items: center; gap: 8px; width: fit-content; max-width: 260px; margin-top: 8px; padding: 4px 8px; background: #dceff7; color: #003b70; font-weight: 400; font-size: .78rem; }
+.column-filter span { overflow-wrap: anywhere; white-space: normal; }
+.column-filter button { font-size: 1rem; padding: 0 3px; }
+.column-filter button:hover { color: #a12626; }

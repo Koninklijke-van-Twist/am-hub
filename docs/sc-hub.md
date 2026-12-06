@@ -6,16 +6,30 @@ Deze routes zijn relatief aan de ingestelde `ASPNETCORE_PATHBASE`. Met de bestaa
 
 ## Gegevens
 
-De SC-Hub koppelt het e-mailadres uit dezelfde Entra-claims als de AM-kalender aan `SalesPersonCard.E_Mail`. Precies één niet-geblokkeerde kaart met een code is vereist, ook bij het bekijken van een andere coördinator. Het filter staat standaard op Mijn rapporten (de eigen code). Daarnaast kunnen MDM, RK, SH en VBR worden gekozen. De server valideert deze keuzelijst en filtert de BC-aanvraag en de ontvangen resultaten op de gekozen code. Wisselen van coördinator laadt opnieuw.
+De SC-Hub koppelt het e-mailadres uit dezelfde Entra-claims als de AM-kalender aan `SalesPersonCard.E_Mail`. Precies één niet-geblokkeerde kaart met een code is vereist, ook bij het bekijken van een andere coördinator. Het filter staat standaard op Mijn rapporten (de eigen code). Daarnaast kunnen uitsluitend de codes gekozen worden die in BB-hub → SC-hub → Rapporten zijn toegevoegd. Zonder ingestelde codes blijft alleen Mijn rapporten beschikbaar. De server valideert deze keuzelijst en filtert de Mímir-aanvraag en de ontvangen resultaten op de gekozen code. Wisselen van coördinator laadt opnieuw.
 
-Daarna wordt `LVS_MainWorkOrderCard` bevraagd met:
+De SC-hub leest werkorders en medewerkers via Mímir (`Mimir:BaseUrl`, `ApiKey` en
+`Company`, dezelfde configuratie als de F-hub). Kleine live leescontroles bevestigen
+dat `LVS_MainWorkOrderCard` alle gebruikte velden bevat en `SalesPersonCard` de
+velden `Code`, `E_Mail`, `Blocked` en `Privacy_Blocked` aanbiedt.
+De startquery naar `query.php` gebruikt `route: odata`, `top: 0` en `max_age: 0`:
 
 ```text
-$filter=Status eq 'Completed' and KVT_Service_Coordinator eq '<eigen code>'
+$filter=Status eq 'Uitgevoerd' and KVT_Service_Coordinator eq '<gekozen of eigen code>'
 $select=No,Parent_Work_Order_No,Task_Code,Task_Description,Resource_Name,Start_Date,Status,KVT_Service_Coordinator,KVT_URL_Workorder_Report_PDF
 ```
 
 Alle vervolgpagina's worden gevolgd, uitsluitend op hetzelfde endpoint en zonder redirects. De resultaten worden aanvullend gecontroleerd op status en coördinator, en ontdubbeld op werkordernummer. Er is geen datumfilter: ook oude uitgevoerde werkorders blijven zichtbaar.
+
+De Nederlandse Mímir-status wordt bij het lezen intern vertaald: Uitgevoerd naar
+Completed, Gecontroleerd naar Checked, Ondertekend naar Signed, Vrijgegeven naar
+Released en Geannuleerd naar Canceled. De interne statusacties blijven Engelse API-waarden gebruiken; de interface,
+zoekfunctie, sortering, knoppen en meldingen tonen Nederlandse statussen. Onbekende statussen worden behouden
+en geven geen Completed-rechten. `max_age: 0` geldt ook voor identiteit, familie
+en detailcontrole: een statuswijziging blijft zo niet achter in de Mímir-cache.
+Dit kiest actuele gegevens boven hergebruik van de vijfminutencache van de F-hub.
+API-lookup, versiecontrole en PATCH voor Checked/Signed blijven rechtstreeks via
+de LogicVision-API in BC lopen; er worden geen live statuswijzigingen getest.
 
 De bovenstaande query vormt de startselectie. Van geselecteerde children worden de directe parents opgehaald op `No`; van alle zo gevonden parents en geselecteerde parents worden alle directe children opgehaald op `Parent_Work_Order_No`. Deze aanvullende queries hebben geen status- of coördinatorfilter. De service gebruikt groepen van maximaal 30 nummers per aanvraag en volgt de vervolgpagina's. Kleinkinderen worden niet opgehaald. Ontbrekende parents of een parent die zelf een parent heeft geven een melding, zodat geselecteerde children niet stilzwijgend verdwijnen.
 
@@ -50,7 +64,7 @@ Optionele niet-geheime instellingen:
 }
 ```
 
-De PDF wordt pas opgehaald wanneer de detailpagina de viewer laadt. Het beveiligde endpoint `/sc/werkorders/{nummer}/rapport.pdf` bepaalt de werkorder en bestandslink opnieuw in BC. Het controleert de eigen medewerkerskaart en of de werkorder zelf Completed is voor de eigen code of MDM/RK/SH/VBR, of tot een directe parent-childfamilie met zo'n Completed-werkorder behoort. Daardoor zijn ook de zichtbare familieleden met andere statussen te openen. Niet-gerelateerde werkorders blijven uitgesloten; de relatie wordt bij elke aanvraag opnieuw gecontroleerd. Een willekeurige URL kan niet worden meegegeven. Het bestand wordt met een groottebegrenzing in het geheugen gelezen, op een PDF-header gecontroleerd en als `application/pdf` inline aangeboden met ondersteuning voor range requests. Geen permanente kopieën of gedeelde PDF-cache; responses bevatten `private, no-store`.
+De PDF wordt pas opgehaald wanneer de detailpagina de viewer laadt. Het beveiligde endpoint `/sc/werkorders/{nummer}/rapport.pdf` bepaalt de werkorder en bestandslink opnieuw via Mímir. Het controleert de eigen medewerkerskaart en of de werkorder zelf Completed is voor de eigen code of een in de BB-hub ingestelde coördinatorcode, of tot een directe parent-childfamilie met zo'n Completed-werkorder behoort. Daardoor zijn ook de zichtbare familieleden met andere statussen te openen. Niet-gerelateerde werkorders blijven uitgesloten; de relatie wordt bij elke aanvraag opnieuw gecontroleerd. Een willekeurige URL kan niet worden meegegeven. Het bestand wordt met een groottebegrenzing in het geheugen gelezen, op een PDF-header gecontroleerd en als `application/pdf` inline aangeboden met ondersteuning voor range requests. Geen permanente kopieën of gedeelde PDF-cache; responses bevatten `private, no-store`.
 
 ## Controle
 
@@ -61,4 +75,35 @@ dotnet run --project tests/SharePointChecks -c Release --no-build -- --http
 dotnet run --project tests/SharePointChecks -c Release --no-build -- --viewer
 ```
 
-De controles gebruiken gesimuleerde BC- en SharePoint-responses en controleren identiteit, OData-filters, vervolgpagina's, oude achterstand, gebruikersscheiding, detailtoegang, REST-paden, PDF-inhoud, foutafhandeling, groottebegrenzing en ontbrekende credentials. De HTTP-controle start tijdelijk een lokale testserver en controleert aanmeldplicht, de PDF-response, range requests, foutstatussen en de URL-prefix. De viewercontrole gebruikt een synthetische PDF en Chromium via de bestaande Playwright-installatie, test één/twee pagina's, bladeren, een oneven laatste pagina, tekstlaag, resizen, zoomen, één PDF-aanvraag en foutmeldingen. Screenshots staan in `.artifacts/viewer`. Voor een volledige acceptatiecontrole blijven een echte Entra-aanmelding, BC-gegevens en SharePoint-toegang nodig.
+De controles gebruiken gesimuleerde Mímir-, BC-API- en SharePoint-responses en controleren identiteit, OData-filters, vervolgpagina's, oude achterstand, gebruikersscheiding, detailtoegang, REST-paden, PDF-inhoud, foutafhandeling, groottebegrenzing en ontbrekende credentials. De HTTP-controle start tijdelijk een lokale testserver en controleert aanmeldplicht, de PDF-response, range requests, foutstatussen en de URL-prefix. De viewercontrole gebruikt een synthetische PDF en Chromium via de bestaande Playwright-installatie, test één/twee pagina's, bladeren, een oneven laatste pagina, tekstlaag, resizen, zoomen, één PDF-aanvraag en foutmeldingen. Screenshots staan in `.artifacts/viewer`. Voor een volledige acceptatiecontrole blijven een echte Entra-aanmelding, BC-gegevens en SharePoint-toegang nodig.
+
+## Servicecoördinatoren beheren
+
+Op `/bb/sc/rapporten` staan geselecteerde medewerkers met Verwijderen en een
+dropdown met beschikbare BC-verkopers (AppSalesPerson via Mímir) met Toevoegen.
+De unieke sleutel is Code. De keuze wordt centraal bewaard in
+`App_Data/sc-coordinator-settings-<scope-hash>.json`, apart van F-hub-instellingen
+en per BC-server/bedrijf. Bewaar dit bestand bij deployments. Zonder bestand is
+de extra keuzelijst leeg; onleesbare instellingen worden niet stilzwijgend gereset.
+
+Rapporten leest de instelling bij laden, wisselen en Vernieuwen. Een verdwenen
+selectie valt terug op Mijn rapporten. De server controleert de actuele selectie
+opnieuw voor de werkvoorraad, detailpagina, PDF en statuswijzigingen. De bestaande
+controle op een unieke, niet-geblokkeerde eigen BC-medewerkerskaart blijft gelden.
+
+## Kolomfilters en zoeken
+
+Rapporten gebruikt dezelfde FinanceTableHeader, FinanceTableFilterForm en
+FinanceTableState als de F-hub: sorteerpijlen, plusjes per kolom, vergelijkingen
+en verwijderbare lichtblauwe filterlabels. Datums worden als datum vergeleken;
+statusfilters en sortering gebruiken de Nederlandse statusnamen. De BC-linkkolom
+blijft een aparte actie zonder filter. Losse zoekwoorden moeten allemaal voorkomen.
+
+Alle filters en de zoektekst gelden tegelijk per werkorder. Een parent blijft
+zichtbaar wanneer deze zelf of een directe child overeenkomt. Tijdens filteren
+klapt de familie automatisch open en worden uitsluitend overeenkomende children
+getoond; de parent kan als context zichtbaar blijven zonder zelf te voldoen.
+Sorteren behoudt de familie-indeling. Zonder filters werkt handmatig uitklappen.
+Bij openen wordt een verwijderbaar standaardfilter Datum = twee werkdagen geleden toegevoegd,
+volgens Europe/Amsterdam; zaterdag en zondag tellen niet mee. Vernieuwen voegt een verwijderd filter niet opnieuw toe;
+bij opnieuw openen van de pagina wordt het standaardfilter opnieuw berekend.

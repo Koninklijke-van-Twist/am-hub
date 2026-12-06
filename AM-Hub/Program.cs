@@ -1,4 +1,5 @@
 using AM_Hub.Components;
+using AMHub.Services.HubManagement;
 using AMHub.Configuration;
 using AMHub.Services.BusinessCentral;
 using AMHub.Services.ConfigurationRules;
@@ -15,6 +16,8 @@ using Microsoft.Extensions.Options;
 using Microsoft.Identity.Web;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddSingleton<CoordinatorSettingsStore>();
+builder.Services.AddScoped<CoordinatorSettingsService>();
 
 builder.Configuration.AddJsonFile(
     "appsettings.Local.json",
@@ -54,17 +57,57 @@ builder.Services.AddHttpClient<SharePointReportPdf>(client => client.Timeout = T
 
 builder.Services.AddAuthorization(options =>
 {
+    options.AddPolicy(BbAccessService.Policy, policy => policy.RequireAuthenticatedUser().AddRequirements(new BbAccessRequirement()));
     options.FallbackPolicy = new AuthorizationPolicyBuilder()
         .RequireAuthenticatedUser()
         .Build();
 });
 
 builder.Services.AddCascadingAuthenticationState();
-builder.Services.AddHttpClient<AMHub.Services.ServiceCoordination.CoordinatorReportService>(client => client.Timeout = TimeSpan.FromSeconds(60))
+builder.Services.AddHttpClient<AMHub.Services.ServiceCoordination.CoordinatorReportService>(client => client.Timeout = TimeSpan.FromSeconds(270))
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
     .RemoveAllLoggers();
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.Configure<FinanceOptions>(builder.Configuration.GetSection("Mimir"));
+builder.Services.AddHttpClient<AMHub.Services.Finance.InvoiceableContractService>(client => client.Timeout = TimeSpan.FromSeconds(270))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+    .RemoveAllLoggers();
 builder.Services.AddScoped<AMHub.Services.WorkOrders.WorkOrderDataCache>();
+builder.Services.AddSingleton<AMHub.Services.Finance.FinanceContractOverview>();
+builder.Services.AddHostedService(provider => provider.GetRequiredService<AMHub.Services.Finance.FinanceContractOverview>());
+builder.Services.AddHttpClient<AMHub.Services.Finance.TrialWorkOrderService>(client => client.Timeout = TimeSpan.FromSeconds(270))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+    .RemoveAllLoggers();
+builder.Services.AddSingleton<AMHub.Services.Finance.TrialWorkOrderOverview>();
+builder.Services.AddHostedService(provider => provider.GetRequiredService<AMHub.Services.Finance.TrialWorkOrderOverview>());
+builder.Services.AddHttpClient<AMHub.Services.Finance.CorrectiveWorkOrderService>(client => client.Timeout = TimeSpan.FromSeconds(270))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+    .RemoveAllLoggers();
+builder.Services.AddSingleton<AMHub.Services.Finance.CorrectiveWorkOrderOverview>();
+builder.Services.AddHostedService(provider => provider.GetRequiredService<AMHub.Services.Finance.CorrectiveWorkOrderOverview>());
+builder.Services.AddHttpClient<AMHub.Services.Finance.InstallmentService>(client => client.Timeout = TimeSpan.FromSeconds(270))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+    .RemoveAllLoggers();
+builder.Services.AddSingleton<AMHub.Services.Finance.InstallmentOverview>();
+builder.Services.AddHostedService(provider => provider.GetRequiredService<AMHub.Services.Finance.InstallmentOverview>());
+builder.Services.AddHttpClient("FinanceStaff", client => client.Timeout = TimeSpan.FromSeconds(270))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false }).RemoveAllLoggers();
+builder.Services.AddSingleton<AMHub.Services.Finance.FinanceStaffDirectory>();
+builder.Services.AddSingleton<AMHub.Services.Finance.FinanceStaffSettingsStore>();
+builder.Services.AddScoped<AMHub.Services.Finance.FinanceStaffSettingsService>();
+builder.Services.AddScoped<AMHub.Services.Finance.FinanceCurrentAssignee>();
+builder.Services.AddSingleton<AMHub.Services.HubManagement.HubSwitcherSettingsStore>();
+builder.Services.AddScoped<AMHub.Services.HubManagement.HubSwitcherSettingsService>();
+builder.Services.AddSingleton<BbAccessSettingsStore>();
+builder.Services.AddScoped<BbAccessService>();
+builder.Services.AddScoped<IAuthorizationHandler, BbAccessHandler>();
+builder.Services.AddSingleton<AMHub.Services.Finance.FinanceBillingCatalogStore>();
+builder.Services.AddSingleton<AMHub.Services.Finance.FinanceAssignmentStore>();
+builder.Services.AddScoped<AMHub.Services.Finance.FinanceAssignmentService>();
+builder.Services.AddHttpClient("FinanceBilling", client => client.Timeout = TimeSpan.FromSeconds(270))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false }).RemoveAllLoggers();
+builder.Services.AddSingleton<AMHub.Services.Finance.FinanceBillingData>();
+builder.Services.AddScoped<AMHub.Services.Finance.FinanceBillingNotesService>();
 builder.Services.AddSingleton<AMHub.Services.WorkOrders.CustomerAssignmentCache>();
 builder.Services.Configure<AMHub.Services.WorkOrders.WorkOrderOptions>(builder.Configuration.GetSection("WorkOrderCalendar"));
 builder.Services.AddHttpClient<AMHub.Services.WorkOrders.WorkOrderCalendar>(client => client.Timeout = TimeSpan.FromSeconds(60))

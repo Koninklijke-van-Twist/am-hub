@@ -34,7 +34,7 @@ static class ReportHttpChecks
         builder.Services.AddSingleton<IReportAccessToken>(tokens);
         builder.Services.AddSingleton(new SharePointReportPdf(pdfHttp, tokens, settings));
         builder.Services.AddSingleton(new CoordinatorReportService(bcHttp, new UnusedAuth(), Options.Create(new BusinessCentralOptions
-            { BaseUrl = "https://bc.test/ODataV4/", Company = "Test", Username = "test", Password = "test" })));
+            { BaseUrl = "https://bc.test/ODataV4/", Company = "Test", Username = "test", Password = "test" }), CoordinatorSettingsFixture.Create(), CoordinatorSettingsFixture.MimirOptions));
         await using var app = builder.Build();
         app.UsePathBase("/base");
         app.UseAuthentication();
@@ -101,14 +101,17 @@ static class ReportHttpChecks
         public string Coordinator { get; set; } = "MDM";
         public string Status { get; set; } = "Completed";
         public int Requests { get; private set; }
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Requests++;
-            var json = request.RequestUri!.AbsolutePath.EndsWith("SalesPersonCard")
+            using var body = System.Text.Json.JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+            var json = body.RootElement.GetProperty("table").GetString() == "SalesPersonCard"
                 ? """{"value":[{"Code":"OWN","E_Mail":"sc@example.test"}]}"""
                 : System.Text.Json.JsonSerializer.Serialize(new { value = new[] { new { No = "WO1", Status, KVT_Service_Coordinator = Coordinator,
                     KVT_URL_Workorder_Report_PDF = "https://kvtnl.sharepoint.com/sites/BCDocumentRepository/report.pdf" } } });
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") });
+            json = json.Replace("\"Status\":\"Completed\"", "\"Status\":\"Uitgevoerd\"")
+                .Replace("\"Status\":\"Checked\"", "\"Status\":\"Gecontroleerd\"");
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
         }
     }
 }

@@ -1,0 +1,17 @@
+.management-page { max-width: 1100px; margin: 0 auto; padding: 12px 0 40px; color: #1b2a3a; }
+header { padding: 28px; margin-bottom: 24px; background: linear-gradient(115deg, #003b70, #00529b 70%, #007cab); color: white; }
+header h1 { margin: 0 0 10px; font-size: clamp(1.6rem, 3vw, 2.3rem); font-weight: 700; }
+header p { margin: 0; }
+.page-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 24px; }
+.page-list ::deep .page-link { padding: 12px 16px; border: 1px solid #c9e5f0; color: #00529b; text-decoration: none; }
+.page-list ::deep .page-link.active { background: #e1f3fa; border-left: 3px solid #0099cc; font-weight: 700; }
+.settings { padding: 24px; border: 1px solid #c9e5f0; }
+h2 { color: #003b70; font-size: 1.4rem; }
+h3 { font-size: 1.1rem; }
+.selected-staff { list-style: none; padding: 0; }
+.selected-staff li { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; border-bottom: 1px solid #c9e5f0; }
+form { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
+select, button { padding: 10px 14px; border: 1px solid #b1d6e8; background: #f4fbfe; color: #00529b; }
+select { max-width: 100%; }
+button:disabled { opacity: .6; }
+.error { color: #b42318; }

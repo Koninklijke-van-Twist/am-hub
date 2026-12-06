@@ -1,4 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
   <ItemGroup><ProjectReference Include="../../AM-Hub/AM-Hub.csproj" /></ItemGroup>
+  <ItemGroup><Compile Include="../CoordinatorChecks/CoordinatorSettingsFixture.cs" Link="CoordinatorSettingsFixture.cs" /></ItemGroup>
 </Project>

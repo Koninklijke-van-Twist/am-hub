@@ -10,6 +10,8 @@ main {
 }
 
 .sidebar {
+    display: flex;
+    flex-direction: column;
     position: relative;
     background: linear-gradient(165deg, #003b70, #00529b 70%, #007cab);
 }

@@ -1,0 +1,123 @@
+@page "/bb"
+@page "/bb/{HubCode}"
+@page "/bb/{HubCode}/{PageCode}"
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Policy = AMHub.Services.HubManagement.BbAccessService.Policy)]
+@using AM_Hub.Components.Shared
+@using AMHub.Services.Finance
+@inject FinanceStaffDirectory Directory
+@inject FinanceStaffSettingsService Settings
+@inject AMHub.Services.HubManagement.HubSwitcherSettingsService HubSettings
+@inject AMHub.Services.ServiceCoordination.CoordinatorSettingsService CoordinatorSettings
+@inject FinanceBillingNotesService BillingSettings
+@inject ILogger<BlackBeltHome> Logger
+
+<PageTitle>BB-hub | Black Belt</PageTitle>
+
+<section class="management-page">
+    <header><h1>BB-hub</h1><p>Beheer de instellingen van de hubs.</p></header>
+    @if (HubName is not null)
+    {
+        <h2>@HubName</h2>
+        <nav class="page-list" aria-label="Te beheren pagina's">
+            @foreach (var page in Pages)
+            {
+                <NavLink href="@($"bb/{HubCode}/{page.Code}")" class="page-link">@(page.Name)</NavLink>
+            }
+        </nav>
+        @if (HasSettings)
+        {
+            <section class="settings" aria-labelledby="staff-heading">
+                <h2 id="staff-heading">@(ManagingGeneral ? "Hubwisselaar" : ManagingCoordinators ? "Rapporten" : ManagingBilling ? "Facturatieafspraken" : "Te factureren werk")</h2>
+                <h3>@(ManagingGeneral ? "Toegang tot hubwisselaar" : ManagingCoordinators ? "Selecteerbare servicecoördinatoren" : ManagingBilling ? "Beheerders van afspraaktypen" : "Medewerkers voor toewijzing")</h3>
+                <p>@(ManagingGeneral ? "Alleen deze medewerkers zien de hubwisselknop linksonder in de zijbalk." : ManagingCoordinators ? "Deze coördinatoren kunnen bij Rapporten worden gekozen. Mijn rapporten blijft altijd beschikbaar." : ManagingBilling ? "Deze medewerkers mogen nieuwe afspraaktypen toevoegen. Iedereen mag bestaande typen aan servicelocaties koppelen." : "Alleen de medewerkers in deze lijst kunnen in de F-hub worden toegewezen.")</p>
+                @if (error is not null) { <p role="alert" class="error">@error</p><button @onclick="Load" disabled="@busy">Opnieuw laden</button> }
+                @if (loaded)
+                {
+                    @if (codes.Length == 0) { <p>Er zijn nog geen medewerkers toegevoegd.</p> }
+                    else
+                    {
+                        <ul class="selected-staff">
+                            @foreach (var code in codes)
+                            {
+                                <li><span>@PersonName(code) (@(code))</span><button type="button" disabled="@busy" aria-label="@($"{PersonName(code)} verwijderen")" @onclick="() => Change(code, false)">Verwijderen</button></li>
+                            }
+                        </ul>
+                    }
+                    <form @onsubmit="Add" @onsubmit:preventDefault>
+                        <label for="bb-staff">Medewerker toevoegen</label>
+                        <select id="bb-staff" @bind="choice" disabled="@busy">
+                            <option value="">Kies medewerker...</option>
+                            @foreach (var person in people.Where(person => !codes.Contains(person.Code, StringComparer.Ordinal)))
+                            { <option value="@person.Code">@person.DisplayName (@person.Code)</option> }
+                        </select>
+                        <button type="submit" disabled="@(busy || choice.Length == 0)">Toevoegen</button>
+                    </form>
+                }
+                else if (busy) { <p role="status">Medewerkers worden geladen...</p> }
+                @if (notice is not null) { <p role="status">@notice</p> }
+            </section>
+        }
+        @if (ManagingGeneral) { <BbAccessEditor /> }
+    }
+</section>
+
+@code {
+    [Parameter] public string? HubCode { get; set; }
+    [Parameter] public string? PageCode { get; set; }
+    private string? HubName => HubCode switch { "am" => "AM-hub", "f" => "F-hub", "sc" => "SC-hub", "algemeen" => "Algemene instellingen", _ => null };
+    private bool ManagingGeneral => HubCode == "algemeen";
+    private bool ManagingBilling => HubCode == "f" && PageCode == "facturatieafspraken";
+    private bool ManagingCoordinators => HubCode == "sc" && PageCode == "rapporten";
+    private bool HasSettings => ManagingGeneral || ManagingCoordinators || HubCode == "f" && PageCode is "te-factureren-werk" or "facturatieafspraken";
+    private (string Code, string Name)[] Pages => HubCode switch
+    {
+        "am" => [("start", "Startpagina"), ("werkorders", "Geplande werkorders"), ("offerte", "Offerte")],
+        "f" => [("start", "Startpagina"), ("te-factureren-werk", "Te factureren werk"), ("facturatieafspraken", "Facturatieafspraken")],
+        "sc" => [("rapporten", "Rapporten")],
+        _ => []
+    };
+    private IReadOnlyList<FinanceAssignee> people = [];
+    private string[] codes = [];
+    private string choice = "";
+    private bool busy, loaded;
+    private string? error, notice;
+    private string PersonName(string code) => people.FirstOrDefault(person => person.Code == code)?.DisplayName ?? code;
+    protected override async Task OnParametersSetAsync()
+    {
+        notice = null;
+        if (HasSettings) await Load();
+    }
+    private async Task Load()
+    {
+        busy = true;
+        error = null;
+        loaded = false;
+        try
+        {
+            codes = ManagingGeneral ? (await HubSettings.ReadAsync()).Codes : ManagingCoordinators ? (await CoordinatorSettings.ReadAsync()).Codes : ManagingBilling ? (await BillingSettings.ReadCatalogAsync()).Editors : (await Settings.ReadAsync()).Codes;
+            people = await Directory.GetAsync();
+            choice = "";
+            loaded = true;
+        }
+        catch (Exception ex) { error = "De medewerkerinstellingen konden niet worden geladen."; Logger.LogWarning("BB-instellingen laden mislukt ({ErrorType}).", ex.GetType().Name); }
+        finally { busy = false; }
+    }
+    private Task Add() => choice.Length == 0 ? Task.CompletedTask : Change(choice, true);
+    private async Task Change(string code, bool selected)
+    {
+        if (busy) return;
+        busy = true;
+        error = notice = null;
+        try
+        {
+            codes = ManagingGeneral ? (await HubSettings.SetAsync(code, selected)).Codes : ManagingCoordinators ? (await CoordinatorSettings.SetAsync(code, selected)).Codes : ManagingBilling ? (await BillingSettings.SetEditorAsync(code, selected)).Editors
+                : (await Settings.SetAsync(code, selected)).Codes;
+            choice = "";
+            notice = selected ? "Medewerker toegevoegd." : ManagingGeneral ? "Toegang tot hubwisselaar verwijderd." : ManagingCoordinators ? "Servicecoördinator verwijderd." : ManagingBilling ? "Medewerker verwijderd. Bestaande afspraaktypen blijven beschikbaar."
+                : "Medewerker verwijderd. Bestaande toewijzingen blijven behouden.";
+        }
+        catch (Exception ex) { error = "De wijziging kon niet worden opgeslagen. Laad de actuele instellingen en probeer het opnieuw."; Logger.LogWarning("BB-instellingen opslaan mislukt ({ErrorType}).", ex.GetType().Name); }
+        finally { busy = false; }
+    }
+}

@@ -1,0 +1,33 @@
+@using AMHub.Services.Finance
+@if (State.SelectedColumn is { } column)
+{
+    <form class="column-filter-form" @onsubmit="Add" @onsubmit:preventDefault aria-label="Kolomfilter toevoegen">
+        <label>Kolom
+            <select aria-label="Kolom" value="@State.DraftColumn" @onchange="ChangeColumn">
+                @foreach (var item in State.Columns) { <option value="@item.Key">@item.Label</option> }
+            </select>
+        </label>
+        <label>Vergelijking
+            <select aria-label="Vergelijking" @bind="State.DraftOperator">
+                @foreach (var comparison in FinanceTableState.Comparisons) { <option value="@comparison">@comparison</option> }
+                @if (column.Kind == FinanceColumnKind.Text) { <option value="bevat">bevat</option><option value="bevat niet">bevat niet</option> }
+            </select>
+        </label>
+        <label>Waarde
+            <input aria-label="Waarde" @key="column.Key" type="@(column.Kind == FinanceColumnKind.Date ? "date" : "text")"
+                   inputmode="@(column.Kind == FinanceColumnKind.Number ? "decimal" : "text")"
+                   placeholder="@(column.Kind == FinanceColumnKind.Number ? "Bijv. 1234,56" : "Waarde")"
+                   @bind="State.DraftValue" @bind:event="oninput" required />
+        </label>
+        <button type="submit">Filter toevoegen</button>
+        <button type="button" @onclick="Cancel">Annuleren</button>
+        @if (State.Error is not null) { <p role="alert">@State.Error</p> }
+    </form>
+}
+@code {
+    [Parameter, EditorRequired] public FinanceTableState State { get; set; } = default!;
+    [Parameter] public EventCallback Changed { get; set; }
+    private async Task Add() { State.AddFilter(); await Changed.InvokeAsync(); }
+    private async Task Cancel() { State.CloseFilter(); await Changed.InvokeAsync(); }
+    private async Task ChangeColumn(ChangeEventArgs args) { State.OpenFilter(args.Value?.ToString() ?? ""); await Changed.InvokeAsync(); }
+}

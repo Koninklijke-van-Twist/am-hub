@@ -23,10 +23,22 @@
 <input type="checkbox" aria-label="Navigatiemenu openen of sluiten" aria-controls="main-navigation" class="navbar-toggler" />
 <div class="nav-scrollable" id="main-navigation" onclick="if (event.target.closest('a')) document.querySelector('.navbar-toggler').checked = false">
     <nav class="nav flex-column" aria-label="Hoofdnavigatie">
-        @if (Hub == "am")
+        @if (Hub == "bb")
+        {
+            <div class="nav-item px-3"><NavLink class="nav-link" href="bb/algemeen">Algemene instellingen</NavLink></div>
+            <div class="nav-item px-3"><NavLink class="nav-link" href="bb/am">AM-hub</NavLink></div>
+            <div class="nav-item px-3"><NavLink class="nav-link" href="bb/f">F-hub</NavLink></div>
+            <div class="nav-item px-3"><NavLink class="nav-link" href="bb/sc">SC-hub</NavLink></div>
+        }
+        else if (Hub == "am")
         {
             <div class="nav-item px-3"><NavLink class="nav-link" href="am/werkorders"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5H5v16h14V5h-4 M9 3h6v4H9Z m-1 9 2 2 4-4 M8 17h8" /></svg> Geplande werkorders</NavLink></div>
             <div class="nav-item px-3"><NavLink class="nav-link" href="am/offerte"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h10l4 4v14H5Z M14 3v5h5 M9 12h6 M9 16h6" /></svg> Offerte</NavLink></div>
+        }
+        else if (Hub == "f")
+        {
+            <div class="nav-item px-3"><NavLink class="nav-link" href="f/te-factureren-werk"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h10l4 4v14H5Z M14 3v5h5 M9 12h6 M9 16h6" /></svg> Te factureren werk</NavLink></div>
+            <div class="nav-item px-3"><NavLink class="nav-link" href="f/facturatieafspraken"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h10l4 4v14H5Z M14 3v5h5 M9 12h6 M9 16h6" /></svg> Facturatie afspraken</NavLink></div>
         }
         else if (Hub == "sc")
         {
@@ -40,7 +52,8 @@
     {
         "sc" => "sc",
         "f" => "f",
+        "bb" => "bb",
         _ => "am"
     };
-    private string Title => Hub == "sc" ? "SC-hub" : Hub == "f" ? "F-hub" : "AM-Hub";
+    private string Title => Hub == "sc" ? "SC-hub" : Hub == "f" ? "F-hub" : Hub == "bb" ? "BB-hub" : "AM-Hub";
 }

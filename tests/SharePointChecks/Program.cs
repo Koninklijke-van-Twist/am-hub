@@ -15,6 +15,9 @@ var service = new SharePointReportPdf(http, tokens, Options.Create(settings));
 var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim("preferred_username", "sc@example.test")], "test"));
 const string root = "https://kvtnl.sharepoint.com/sites/BCDocumentRepository";
 const string file = root + "/Equipment/123/100_SERV_REP_PDF/Rapport%20van%20O%27Brien%20%231%20100%25.pdf";
+Check(service.GetExcelFileUri(root + "/Equipment/report.xlsx").AbsoluteUri.EndsWith("report.xlsx"), "Excel document link must be accepted");
+try { service.GetExcelFileUri("https://evil.test/report.xlsx"); throw new Exception("Foreign Excel link accepted"); }
+catch (ReportPdfException) { }
 var rest = service.BuildContentUri(file);
 Check(rest.Host == "kvtnl.sharepoint.com" && rest.AbsolutePath.Contains("GetFileByServerRelativePath"), "Wrong REST API");
 Check(Uri.UnescapeDataString(rest.Query).Contains("@path='/sites/BCDocumentRepository/Equipment/123/100_SERV_REP_PDF/Rapport van O''Brien #1 100%.pdf'"), "Special characters not preserved");

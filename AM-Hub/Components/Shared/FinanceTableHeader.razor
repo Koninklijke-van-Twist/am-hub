@@ -1,0 +1,53 @@
+@using AMHub.Services.Finance
+<thead><tr>
+    @LeadingHeader
+    @if (Selection is not null)
+    {
+        <th scope="col" class="selection-column">
+            <input type="checkbox" aria-label="Alle rijen in de huidige gefilterde selectie selecteren"
+                   title="Alle rijen in de huidige gefilterde selectie selecteren"
+                   checked="@(VisibleKeys.Count > 0 && VisibleKeys.All(Selection.Contains))"
+                   aria-checked="@(Selection.Count > 0 && Selection.Count < VisibleKeys.Count ? "mixed" : VisibleKeys.Count > 0 && VisibleKeys.All(Selection.Contains) ? "true" : "false")"
+                   disabled="@(!SelectionEnabled || VisibleKeys.Count == 0)" @onchange="SelectAll" />
+        </th>
+    }
+    @foreach (var column in State.Columns)
+    {
+        <th scope="col" aria-sort="@(State.SortKey == column.Key ? State.Descending ? "descending" : "ascending" : "none")">
+            <div class="column-actions">
+                <button type="button" class="sort-column" @onclick="() => Sort(column.Key)" aria-label="@($"Sorteren op {column.Label}")">
+                    @column.Label <span aria-hidden="true">@(State.SortKey == column.Key ? State.Descending ? "↓" : "↑" : "↕")</span>
+                </button>
+                <button type="button" class="add-filter" @onclick="() => Open(column.Key)" aria-label="@($"Filter toevoegen voor {column.Label}")" title="Filter toevoegen">+</button>
+            </div>
+            @foreach (var filter in State.Filters.Where(filter => filter.ColumnKey == column.Key))
+            {
+                <div class="column-filter" @key="filter.Id">
+                    <span>@filter.Operator @filter.DisplayValue</span>
+                    <button type="button" @onclick="() => Remove(filter.Id)" aria-label="@($"Filter {column.Label} {filter.Operator} {filter.DisplayValue} verwijderen")">×</button>
+                </div>
+            }
+            @foreach (var filter in AdditionalFilters.Where(filter => filter.ColumnKey == column.Key))
+            {
+                <div class="column-filter" @key="filter.Id">
+                    <span>@filter.Label</span>
+                    <button type="button" @onclick="() => AdditionalFilterRemoved.InvokeAsync(filter.Id)" aria-label="@($"Filter {column.Label} {filter.Label} verwijderen")">×</button>
+                </div>
+            }
+        </th>
+    }
+</tr></thead>
+@code {
+    [Parameter] public RenderFragment? LeadingHeader { get; set; }
+    [Parameter] public IReadOnlyList<FinanceTableDisplayFilter> AdditionalFilters { get; set; } = [];
+    [Parameter] public EventCallback<string> AdditionalFilterRemoved { get; set; }
+    [Parameter, EditorRequired] public FinanceTableState State { get; set; } = default!;
+    [Parameter] public EventCallback Changed { get; set; }
+    [Parameter] public FinanceRowSelection? Selection { get; set; }
+    [Parameter] public IReadOnlyList<string> VisibleKeys { get; set; } = [];
+    [Parameter] public bool SelectionEnabled { get; set; } = true;
+    private async Task SelectAll(ChangeEventArgs args) { Selection?.SelectAll(VisibleKeys, args.Value is true); await Changed.InvokeAsync(); }
+    private async Task Sort(string key) { State.Sort(key); await Changed.InvokeAsync(); }
+    private async Task Open(string key) { State.OpenFilter(key); await Changed.InvokeAsync(); }
+    private async Task Remove(Guid id) { State.RemoveFilter(id); await Changed.InvokeAsync(); }
+}

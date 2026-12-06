@@ -7,11 +7,39 @@ using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Extensions.Options;
 
 void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
+foreach (var (opened, expected) in new[]
+{
+    ("2026-12-07", "2026-12-03"), // Monday -> Thursday
+    ("2026-12-08", "2026-12-04"), // Tuesday -> Friday
+    ("2026-12-09", "2026-12-07"),
+    ("2026-12-10", "2026-12-08"),
+    ("2026-12-11", "2026-12-09"),
+    ("2026-12-12", "2026-12-10"),
+    ("2026-12-13", "2026-12-10"),
+    ("2027-01-04", "2026-12-31")
+})
+    Check(ReportDefaultDate.TwoWorkingDaysBefore(DateOnly.Parse(opened)) == DateOnly.Parse(expected), "Default report date must skip weekends: " + opened);
+Check(ReportWorkOrderStatus.Display("Completed") == "Uitgevoerd"
+    && ReportWorkOrderStatus.Display("Checked") == "Gecontroleerd"
+    && ReportWorkOrderStatus.Display("Signed") == "Ondertekend"
+    && ReportWorkOrderStatus.Display("Canceled") == "Geannuleerd"
+    && ReportWorkOrderStatus.Display("Released") == "Vrijgegeven"
+    && ReportWorkOrderStatus.TranslateMessage("Status Checked is niet toegestaan voor Completed.") == "Status Gecontroleerd is niet toegestaan voor Uitgevoerd.",
+    "Status display and BC error messages must be Dutch while internal API values stay English");
+Check(ReportWorkOrderStatus.Normalize("Uitgevoerd") == "Completed"
+    && ReportWorkOrderStatus.Normalize("Gecontroleerd") == "Checked"
+    && ReportWorkOrderStatus.Normalize("Ondertekend") == "Signed"
+    && ReportWorkOrderStatus.Normalize("Geannuleerd") == "Canceled"
+    && ReportWorkOrderStatus.Normalize("Onbekend") == "Onbekend", "Dutch source statuses must normalize without granting unknown states Completed rights");
 var handler = new FakeHandler();
 var auth = new FakeAuth();
 using var client = new HttpClient(handler);
+var coordinatorSettings = CoordinatorSettingsFixture.Create(false);
 var service = new CoordinatorReportService(client, auth, Options.Create(new BusinessCentralOptions
-    { BaseUrl = "https://bc.test/ODataV4/", Company = "Test", Username = "test", Password = "test" }));
+    { BaseUrl = "https://bc.test/ODataV4/", Company = "Test", Username = "test", Password = "test" }), coordinatorSettings, CoordinatorSettingsFixture.MimirOptions);
+Check((await service.GetSelectableCoordinatorsAsync()).Length == 0, "Empty BB settings must not retain hardcoded coordinators");
+try { await service.GetAsync(default, "MDM"); throw new Exception("Unconfigured coordinator accepted"); }
+catch (CoordinatorLookupException) { Check(handler.Urls.Count == 0, "Unconfigured coordinator must be rejected before BC requests"); }
 async Task ExpectLookupFailure(string response)
 {
     handler.Responses.Enqueue(response);
@@ -36,13 +64,14 @@ var orders = await service.GetAsync(default);
 Check(orders.Count == 2 && orders[0].Number == "NEW" && orders[1].Number == "OLD", "Backlog, deduplication, ordering or isolation failed");
 Check(handler.Urls.Count == first + 4, "Pagination or direct children query failed");
 var query = Uri.UnescapeDataString(handler.Urls[first + 1]);
-Check(query.Contains("Status eq 'Completed' and KVT_Service_Coordinator eq 'S''C'"), "Server-side filter or escaping incorrect");
+Check(query.Contains("Status eq 'Uitgevoerd' and KVT_Service_Coordinator eq 'S''C'"), "Server-side filter or escaping incorrect");
 Check(!query.Contains("Start_Date eq") && !query.Contains("Start_Date ge"), "Old backlog excluded");
 Check(orders[0].TaskCode == "CO" && orders[0].ResourceName == "Monteur" && orders[0].SafePdfUrl is not null, "Field mapping failed");
 Check(orders[1].SafePdfUrl is null, "Missing PDF not handled");
 Check(new ReportWorkOrder { PdfUrl = "javascript:alert(1)" }.SafePdfUrl is null, "Unsafe PDF accepted");
 foreach (var coordinator in new[] { "MDM", "RK", "SH", "VBR" })
 {
+    await coordinatorSettings.SetAsync(coordinator, true, "test");
     handler.Responses.Enqueue(person);
     handler.Responses.Enqueue(System.Text.Json.JsonSerializer.Serialize(new
     {
@@ -56,12 +85,16 @@ foreach (var coordinator in new[] { "MDM", "RK", "SH", "VBR" })
     first = handler.Urls.Count;
     var selected = await service.GetAsync(default, " " + coordinator.ToLowerInvariant() + " ");
     Check(selected.Count == 1 && selected[0].Number == "SELECTED", "Selected coordinator isolation failed");
-    Check(Uri.UnescapeDataString(handler.Urls[first + 1]).Contains($"Status eq 'Completed' and KVT_Service_Coordinator eq '{coordinator}'"), "Selected coordinator server filter failed");
+    Check(Uri.UnescapeDataString(handler.Urls[first + 1]).Contains($"Status eq 'Uitgevoerd' and KVT_Service_Coordinator eq '{coordinator}'"), "Selected coordinator server filter failed");
     Check(Uri.UnescapeDataString(handler.Urls[first]).Contains("E_Mail eq 'sc@example.test'"), "Own identity not revalidated");
 }
 first = handler.Urls.Count;
 try { await service.GetAsync(default, "OTHER"); throw new Exception("Arbitrary coordinator accepted"); }
 catch (CoordinatorLookupException) { Check(handler.Urls.Count == first, "Request sent for invalid selection"); }
+await coordinatorSettings.SetAsync("VBR", false, "test");
+try { await service.GetAsync(default, "VBR"); throw new Exception("Removed coordinator accepted"); }
+catch (CoordinatorLookupException) { Check(handler.Urls.Count == first, "Removed coordinator must be rejected on server"); }
+await coordinatorSettings.SetAsync("VBR", true, "test");
 handler.Responses.Enqueue("""{"value":[{"Code":"SC","E_Mail":"sc@example.test","Blocked":true}]}""");
 first = handler.Urls.Count;
 try { await service.GetAsync(default, "MDM"); throw new Exception("Blocked user may select other coordinator"); }
@@ -157,7 +190,19 @@ sealed class FakeHandler : HttpMessageHandler
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        Urls.Add(request.RequestUri!.AbsoluteUri);
+        var url = request.RequestUri!.AbsoluteUri;
+        if (request.Method == HttpMethod.Post)
+        {
+            using var json = System.Text.Json.JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+            var body = json.RootElement;
+            if (request.RequestUri.Host != "mimir.test" || request.Headers.Authorization?.Scheme != "Bearer"
+                || body.GetProperty("max_age").GetInt32() != 0 || body.GetProperty("top").GetInt32() != 0)
+                throw new Exception("SC reads must use fresh complete authenticated Mimir queries");
+            url += "?table=" + body.GetProperty("table").GetString() + "&$filter=" + Uri.EscapeDataString(body.GetProperty("filter").GetString()!);
+        }
+        else if (request.RequestUri.Host == "bc.test" && !request.RequestUri.AbsolutePath.Contains("/api/"))
+            throw new Exception("Direct BC OData reads must be replaced with Mimir");
+        Urls.Add(url);
         if (request.Method == HttpMethod.Patch)
         {
             PatchCount++;
@@ -165,8 +210,13 @@ sealed class FakeHandler : HttpMessageHandler
             PatchBody = await request.Content!.ReadAsStringAsync(cancellationToken);
             IfMatch = request.Headers.GetValues("If-Match").Single();
         }
-        if (Uri.UnescapeDataString(request.RequestUri.Query).Contains("Parent_Work_Order_No eq"))
+        if (Uri.UnescapeDataString(url).Contains("Parent_Work_Order_No eq"))
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"value\":[]}", Encoding.UTF8, "application/json") };
-        return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Responses.Dequeue(), Encoding.UTF8, "application/json") };
+        var responseBody = Responses.Dequeue();
+        if (request.RequestUri.Host == "mimir.test") responseBody = responseBody
+            .Replace("\"Status\":\"Completed\"", "\"Status\":\"Uitgevoerd\"")
+            .Replace("\"Status\":\"Checked\"", "\"Status\":\"Gecontroleerd\"")
+            .Replace("\"Status\":\"Signed\"", "\"Status\":\"Ondertekend\"");
+        return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(responseBody, Encoding.UTF8, "application/json") };
     }
 }

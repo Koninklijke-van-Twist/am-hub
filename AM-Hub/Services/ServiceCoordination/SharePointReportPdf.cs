@@ -34,6 +34,19 @@ public sealed class ReportAccessToken(IServiceProvider services, IConfiguration 
 
 public sealed class SharePointReportPdf(HttpClient http, IReportAccessToken tokens, IOptions<SharePointReportOptions> options)
 {
+    public Uri GetExcelFileUri(string? url)
+    {
+        var site = options.Value.Site;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var file) || file.Scheme != Uri.UriSchemeHttps
+            || file.Authority != site.Authority || file.UserInfo.Length != 0 || file.Query.Length != 0 || file.Fragment.Length != 0)
+            throw new ReportPdfException("De Excel-link verwijst niet naar een geldig bestand op de ingestelde SharePoint-site.", 422);
+        var path = Uri.UnescapeDataString(file.AbsolutePath);
+        if (!path.StartsWith(Uri.UnescapeDataString(site.AbsolutePath).TrimEnd('/') + "/", StringComparison.OrdinalIgnoreCase)
+            || !new[] { ".xlsx", ".xlsm", ".xls" }.Any(extension => path.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
+            || path.Contains('\\') || path.Any(char.IsControl) || path.Split('/').Any(part => part is "." or ".."))
+            throw new ReportPdfException("De Excel-link valt buiten de ingestelde SharePoint-site of verwijst niet naar een Excel-bestand.", 422);
+        return file;
+    }
     public Uri GetFileUri(string? url)
     {
         var site = options.Value.Site;

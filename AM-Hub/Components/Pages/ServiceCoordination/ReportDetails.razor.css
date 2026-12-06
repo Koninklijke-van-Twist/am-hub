@@ -39,3 +39,5 @@ a:focus-visible { outline: 2px solid #0059b5; outline-offset: 3px; }
     .order-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
     .pdf-panel { height: calc(100dvh - 5.6rem); flex: none; }
 }
+.workorder-heading { display: flex; align-items: center; gap: .5rem; }
+.excel-link { margin-left: 12px; }

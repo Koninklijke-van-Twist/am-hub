@@ -39,3 +39,4 @@ hub-pdf-viewer .hub-pdf-message[role="alert"] { color: #8c3d20; background: #fff
     hub-pdf-viewer .hub-pdf-navigation { grid-column: 1 / -1; justify-self: stretch; justify-content: space-between; }
     hub-pdf-viewer .hub-pdf-external { justify-self: start; }
 }
+.hub-pdf-external { display: flex; flex-wrap: wrap; gap: 12px; }

@@ -1,0 +1,7 @@
+.assignment-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 12px 14px; margin-bottom: 16px; border: 1px solid #c9e5f0; background: #eaf7fc; color: #003b70; font-size: .85rem; }
+span { font-weight: 600; }
+select, button { padding: 8px 12px; background: white; color: #003b70; border: 1px solid #c9e5f0; font: inherit; }
+button { cursor: pointer; }
+.clear-selection { border-color: transparent; background: transparent; }
+button:disabled { opacity: .5; cursor: default; }
+select:focus-visible, button:focus-visible { outline: 3px solid #0099cc; outline-offset: 2px; }

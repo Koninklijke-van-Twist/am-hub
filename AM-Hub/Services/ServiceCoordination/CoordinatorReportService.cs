@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json.Serialization;
 using AMHub.Configuration;
 using AMHub.Models.BusinessCentral;
+using AMHub.Services.Finance;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Extensions.Options;
 
@@ -12,9 +13,10 @@ namespace AMHub.Services.ServiceCoordination;
 public sealed class CoordinatorLookupException(string message) : Exception(message);
 
 public sealed class CoordinatorReportService(HttpClient http, AuthenticationStateProvider authentication,
-    IOptions<BusinessCentralOptions> configuration)
+    IOptions<BusinessCentralOptions> configuration, CoordinatorSettingsStore coordinatorSettings, IOptions<FinanceOptions> mimirConfiguration)
 {
-    public static IReadOnlyList<string> SelectableCoordinators { get; } = Array.AsReadOnly(new[] { "MDM", "RK", "SH", "VBR" });
+    public async Task<string[]> GetSelectableCoordinatorsAsync(CancellationToken token = default) =>
+        (await coordinatorSettings.ReadAsync(token)).Codes;
 
     private sealed class Page<T>
     {
@@ -26,13 +28,13 @@ public sealed class CoordinatorReportService(HttpClient http, AuthenticationStat
     {
         token.ThrowIfCancellationRequested();
         var selection = selectedCoordinator?.Trim().ToUpperInvariant();
-        if (selection is not null && !SelectableCoordinators.Contains(selection))
+        if (selection is not null && !(await GetSelectableCoordinatorsAsync(token)).Contains(selection, StringComparer.OrdinalIgnoreCase))
             throw new CoordinatorLookupException("Deze servicecoördinatorcode kan niet worden gekozen.");
         var user = (await authentication.GetAuthenticationStateAsync()).User;
         var ownCode = await GetOwnCodeAsync(user, token);
         var code = selection ?? ownCode;
-        var orders = await ReadAsync<ReportWorkOrder>(Build("LVS_MainWorkOrderCard", ReportFields,
-            $"Status eq 'Completed' and KVT_Service_Coordinator eq '{Escape(code)}'"), token);
+        var orders = await ReadSourceAsync<ReportWorkOrder>("LVS_MainWorkOrderCard", ReportFields,
+            $"Status eq 'Uitgevoerd' and KVT_Service_Coordinator eq '{Escape(code)}'", token);
         var selected = orders.Where(order => order.Status == "Completed"
                 && string.Equals(order.Coordinator?.Trim(), code, StringComparison.OrdinalIgnoreCase))
             .Where(order => !string.IsNullOrWhiteSpace(order.Number))
@@ -58,7 +60,7 @@ public sealed class CoordinatorReportService(HttpClient http, AuthenticationStat
         return family.Values.OrderByDescending(order => order.Date).ThenBy(order => order.Number).ToList();
     }
 
-    private const string ReportFields = "No,Parent_Work_Order_No,Task_Code,Task_Description,Main_Entity_Description,Resource_Name,Start_Date,Status,KVT_Service_Coordinator,KVT_URL_Workorder_Report_PDF";
+    private const string ReportFields = "No,Parent_Work_Order_No,Task_Code,Task_Description,Main_Entity_Description,Resource_Name,Start_Date,Status,KVT_Service_Coordinator,KVT_URL_Workorder_Report_PDF,KVT_URL_Workorder_Report_Excel";
 
     private async Task<List<ReportWorkOrder>> ReadRelatedAsync(string field, IEnumerable<string> numbers, CancellationToken token)
     {
@@ -68,7 +70,7 @@ public sealed class CoordinatorReportService(HttpClient http, AuthenticationStat
         {
             var wanted = chunk.ToHashSet(StringComparer.Ordinal);
             var filter = string.Join(" or ", chunk.Select(number => $"{field} eq '{Escape(number)}'"));
-            var rows = await ReadAsync<ReportWorkOrder>(Build("LVS_MainWorkOrderCard", ReportFields, filter), token);
+            var rows = await ReadSourceAsync<ReportWorkOrder>("LVS_MainWorkOrderCard", ReportFields, filter, token);
             results.AddRange(rows.Where(order => !string.IsNullOrWhiteSpace(order.Number)
                 && wanted.Contains(field == "No" ? order.Number : order.ParentNumber)));
         }
@@ -80,11 +82,12 @@ public sealed class CoordinatorReportService(HttpClient http, AuthenticationStat
         token.ThrowIfCancellationRequested();
         var ownCode = await GetOwnCodeAsync(user, token);
         if (string.IsNullOrWhiteSpace(number) || number.Length > 100) return null;
+        var selectableCoordinators = await GetSelectableCoordinatorsAsync(token);
         var order = (await ReadRelatedAsync("No", [number], token)).FirstOrDefault();
         if (order is null) return null;
         bool IsEntry(ReportWorkOrder item) => item.Status == "Completed"
             && (string.Equals(item.Coordinator?.Trim(), ownCode, StringComparison.OrdinalIgnoreCase)
-                || SelectableCoordinators.Contains(item.Coordinator?.Trim().ToUpperInvariant()));
+                || selectableCoordinators.Contains(item.Coordinator?.Trim(), StringComparer.OrdinalIgnoreCase));
         if (IsEntry(order)) return order;
         var parent = order;
         if (!string.IsNullOrWhiteSpace(order.ParentNumber))
@@ -93,10 +96,10 @@ public sealed class CoordinatorReportService(HttpClient http, AuthenticationStat
             if (parent is null || !string.IsNullOrWhiteSpace(parent.ParentNumber)) return null;
             if (IsEntry(parent)) return order;
         }
-        var codes = SelectableCoordinators.Append(ownCode).Distinct(StringComparer.OrdinalIgnoreCase);
-        var filter = $"Parent_Work_Order_No eq '{Escape(parent.Number)}' and Status eq 'Completed' and ("
+        var codes = selectableCoordinators.Append(ownCode).Distinct(StringComparer.OrdinalIgnoreCase);
+        var filter = $"Parent_Work_Order_No eq '{Escape(parent.Number)}' and Status eq 'Uitgevoerd' and ("
             + string.Join(" or ", codes.Select(code => $"KVT_Service_Coordinator eq '{Escape(code)}'")) + ")";
-        var children = await ReadAsync<ReportWorkOrder>(Build("LVS_MainWorkOrderCard", ReportFields, filter), token);
+        var children = await ReadSourceAsync<ReportWorkOrder>("LVS_MainWorkOrderCard", ReportFields, filter, token);
         return children.Any(child => child.ParentNumber == parent.Number && IsEntry(child)) ? order : null;
     }
 
@@ -119,7 +122,7 @@ public sealed class CoordinatorReportService(HttpClient http, AuthenticationStat
             ?? throw new CoordinatorLookupException("Deze werkorder is niet beschikbaar in jouw werkvoorraad.");
         if (order.Status == status) return;
         if (order.Status != "Completed")
-            throw new CoordinatorLookupException($"Alleen een werkorder met status Completed kan naar {status} worden gewijzigd.");
+            throw new CoordinatorLookupException($"Alleen een werkorder met status Uitgevoerd kan naar {ReportWorkOrderStatus.Display(status)} worden gewijzigd.");
         var options = configuration.Value;
         var odataRoot = new Uri(options.BaseUrl.TrimEnd('/') + "/");
         if (!odataRoot.AbsolutePath.EndsWith("/ODataV4/", StringComparison.OrdinalIgnoreCase))
@@ -133,7 +136,7 @@ public sealed class CoordinatorReportService(HttpClient http, AuthenticationStat
         var apiOrder = matches[0];
         if (apiOrder.Status == status) return;
         if (apiOrder.Status != "Completed")
-            throw new CoordinatorLookupException($"De huidige API-status is {apiOrder.Status}. Vernieuw de pagina; de status is niet gewijzigd.");
+            throw new CoordinatorLookupException($"De huidige status is {ReportWorkOrderStatus.Display(apiOrder.Status)}. Vernieuw de pagina; de status is niet gewijzigd.");
         if (string.IsNullOrWhiteSpace(apiOrder.ETag))
             throw new CoordinatorLookupException("De werkorder-API heeft geen versiekenmerk teruggegeven. De status is niet gewijzigd.");
         var uri = new Uri(apiRoot, $"maintenanceworkorders({apiOrder.Id:D})?company={company}");
@@ -152,8 +155,8 @@ public sealed class CoordinatorReportService(HttpClient http, AuthenticationStat
             .Select(user.FindFirstValue).FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))?.Trim();
         if (user.Identity?.IsAuthenticated != true || string.IsNullOrWhiteSpace(email) || !email.Contains('@'))
             throw new CoordinatorLookupException("Je aanmelding bevat geen bruikbaar e-mailadres. Neem contact op met de beheerder.");
-        var people = await ReadAsync<SalesPersonCard>(Build("SalesPersonCard", "Code,E_Mail,Blocked,Privacy_Blocked",
-            $"E_Mail eq '{Escape(email)}'"), token);
+        var people = await ReadSourceAsync<SalesPersonCard>("SalesPersonCard", "Code,E_Mail,Blocked,Privacy_Blocked",
+            $"E_Mail eq '{Escape(email)}'", token);
         var matches = people.Where(person => string.Equals(person.Email?.Trim(), email, StringComparison.OrdinalIgnoreCase)).ToList();
         if (matches.Count != 1)
             throw new CoordinatorLookupException(matches.Count == 0
@@ -167,11 +170,15 @@ public sealed class CoordinatorReportService(HttpClient http, AuthenticationStat
 
     private static string Escape(string value) => value.Replace("'", "''");
 
-    private Uri Build(string endpoint, string fields, string filter)
+    private async Task<List<T>> ReadSourceAsync<T>(string table, string fields, string filter, CancellationToken token)
     {
-        var options = configuration.Value;
-        return new Uri(new Uri(options.BaseUrl.TrimEnd('/') + "/"),
-            $"Company('{Uri.EscapeDataString(Escape(options.Company))}')/{endpoint}?$select={Uri.EscapeDataString(fields)}&$filter={Uri.EscapeDataString(filter)}");
+        var configured = mimirConfiguration.Value;
+        if (string.IsNullOrWhiteSpace(configured.ApiKey)) throw new CoordinatorLookupException("De Mímir-API-sleutel ontbreekt.");
+        var options = new FinanceOptions { BaseUrl = configured.BaseUrl, Company = configured.Company,
+            ApiKey = configured.ApiKey, MaxAgeSeconds = 0 };
+        var rows = await new MimirQueryClient(http).ReadAsync<T>(options, table, fields.Split(','), filter, null, token);
+        foreach (var order in rows.OfType<ReportWorkOrder>()) order.Status = ReportWorkOrderStatus.Normalize(order.Status);
+        return rows;
     }
 
     private async Task<List<T>> ReadAsync<T>(Uri first, CancellationToken token)

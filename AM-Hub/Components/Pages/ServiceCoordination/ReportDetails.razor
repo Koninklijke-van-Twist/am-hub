@@ -27,24 +27,15 @@
             <a class="back" href="sc">← Rapporten</a>
         </header>
         <aside class="workorder-information" aria-label="Werkordergegevens">
-        <h2>Werkorder @Number</h2>
+        <h2 class="workorder-heading"><BusinessCentralLink Page="11333028" RecordNumber="@Number" RecordLabel="werkorder" /> @Number</h2>
         <dl class="order-summary">
             <div><dt>Taak</dt><dd>@order.TaskCode</dd></div>
             <div><dt>Taakomschrijving</dt><dd>@order.Description</dd></div>
             <div><dt>Monteur</dt><dd>@order.ResourceName</dd></div>
             <div><dt>Datum</dt><dd>@(order.Date is { } date && date != DateOnly.MinValue ? date.ToString("dd-MM-yyyy") : "—")</dd></div>
             <div><dt>Servicecoördinator</dt><dd>@order.Coordinator</dd></div>
-            <div><dt>Status</dt><dd data-workorder-status>@order.Status</dd></div>
+            <div><dt>Status</dt><dd data-workorder-status>@ReportWorkOrderStatus.Display(order.Status)</dd></div>
         </dl>
-        <hub-report-status>
-        <form method="post" action="@($"sc/werkorders/{Uri.EscapeDataString(Number)}/checked")" data-enhance="false" class="status-form">
-            <AntiforgeryToken />
-            <button type="submit" data-status="Signed" formaction="@($"sc/werkorders/{Uri.EscapeDataString(Number)}/signed")" disabled="@(order.Status != "Completed")">Status wijzigen naar Signed</button>
-            <button type="submit" data-status="Checked" disabled="@(order.Status != "Completed")">Status wijzigen naar Checked</button>
-            <p class="status-feedback" role="status" aria-live="polite" hidden></p>
-        </form>
-        </hub-report-status>
-        <a class="bc-link" href="@BusinessCentralUrl" target="_blank" rel="noopener noreferrer">Open werkorder in BC ↗</a>
         </aside>
         </div>
         <section class="pdf-panel" aria-label="Monteursrapport">
@@ -54,8 +45,9 @@
                     <p>@pdfMessage</p>
                     @if (sharePointUrl is not null)
                     {
-                        <a href="@sharePointUrl" target="_blank" rel="noopener noreferrer">Open in SharePoint ↗</a>
+                        <a href="@sharePointUrl" target="_blank" rel="noopener noreferrer">Open PDF in Sharepoint</a>
                     }
+                    @if (excelUrl is not null) { <a class="excel-link" href="@excelUrl" target="_blank" rel="noopener noreferrer">Open Excel in Sharepoint</a> }
                     @if (needsSignIn)
                     {
                         <a class="sign-in" href="@($"sc/werkorders/{Uri.EscapeDataString(Number)}/aanmelden")" data-enhance-nav="false">Aanmelden voor SharePoint</a>
@@ -64,7 +56,7 @@
             }
             @if (ready)
             {
-                <ReportPdfViewer Source="@PdfPath" WorkOrderNumber="@Number" SharePointUrl="@sharePointUrl" />
+                <ReportPdfViewer Source="@PdfPath" WorkOrderNumber="@Number" SharePointUrl="@sharePointUrl" ExcelUrl="@excelUrl" />
                 <p class="viewer-help">Verschijnt de PDF niet? Open deze rechtstreeks in SharePoint.</p>
             }
         </section>
@@ -79,18 +71,15 @@
     private string? error;
     private string? pdfMessage;
     private string? sharePointUrl;
+    private string? excelUrl;
     private bool needsSignIn;
     private bool ready;
     private string PdfPath => $"sc/werkorders/{Uri.EscapeDataString(Number)}/rapport.pdf";
-    private string BusinessCentralUrl =>
-        "https://kvtmd365.kvt.nl/KVTMDLive_AAD/?company=Koninklijke%20van%20Twist&page=11333028&filter="
-        + Uri.EscapeDataString($"'No.' IS '{(order?.Number ?? Number).Replace("'", "''")}'").Replace("'", "%27");
-
     protected override async Task OnParametersSetAsync()
     {
         HttpContext.Response.Headers.CacheControl = "private, no-store";
         order = null;
-        error = pdfMessage = sharePointUrl = null;
+        error = pdfMessage = sharePointUrl = excelUrl = null;
         ready = needsSignIn = false;
         try
         {
@@ -100,6 +89,11 @@
                 HttpContext.Response.StatusCode = 404;
                 error = "Deze werkorder is niet beschikbaar in jouw werkvoorraad. Mogelijk is de status of toewijzing gewijzigd.";
                 return;
+            }
+            if (!string.IsNullOrWhiteSpace(order.ExcelUrl))
+            {
+                try { excelUrl = Pdf.GetExcelFileUri(order.ExcelUrl).AbsoluteUri; }
+                catch (ReportPdfException) { Logger.LogWarning("Ongeldige Excel-link bij SC-werkorder."); }
             }
             if (string.IsNullOrWhiteSpace(order.PdfUrl))
             {

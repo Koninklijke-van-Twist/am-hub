@@ -1,0 +1,49 @@
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@implements IDisposable
+@inject AMHub.Services.HubManagement.HubSwitcherSettingsService Settings
+@inject ILogger<HubSwitcher> Logger
+@inject AMHub.Services.HubManagement.BbAccessService BbAccess
+
+@if (allowed)
+{
+    <div class="hub-switcher">
+        @if (open)
+        {
+            <nav id="hub-switcher-menu" aria-label="Kies een hub">
+                <a href="am" data-enhance-nav="false">AM-hub</a>
+                <a href="f" data-enhance-nav="false">F-hub</a>
+                <a href="sc" data-enhance-nav="false">SC-hub</a>
+                @if (bbAllowed) { <a href="bb" data-enhance-nav="false">BB-hub</a> }
+            </nav>
+        }
+        <button type="button" aria-label="Van hub wisselen" title="Van hub wisselen" aria-expanded="@open"
+                aria-controls="hub-switcher-menu" disabled="@busy" @onclick="Toggle">↔</button>
+    </div>
+}
+
+@code {
+    private bool allowed, open, busy, bbAllowed;
+    private readonly CancellationTokenSource cancellation = new();
+    protected override async Task OnInitializedAsync() => allowed = await CheckPermission();
+    private async Task<bool> CheckPermission()
+    {
+        try { return await Settings.CanSwitchAsync(cancellation.Token); }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { return false; }
+        catch (Exception ex) { Logger.LogWarning("Hubwisselrecht controleren mislukt ({ErrorType}).", ex.GetType().Name); return false; }
+    }
+    private async Task Toggle()
+    {
+        if (busy) return;
+        if (open) { open = false; return; }
+        busy = true;
+        try
+        {
+            allowed = await CheckPermission();
+            try { bbAllowed = allowed && await BbAccess.CanVisitAsync(cancellation.Token); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { bbAllowed = false; }
+            open = allowed;
+        }
+        finally { busy = false; }
+    }
+    public void Dispose() { cancellation.Cancel(); cancellation.Dispose(); }
+}

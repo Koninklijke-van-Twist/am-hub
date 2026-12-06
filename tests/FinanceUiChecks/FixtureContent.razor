@@ -1,0 +1,51 @@
+@using Microsoft.AspNetCore.Components
+@using AM_Hub.Components.Shared
+@using AMHub.Services.Finance
+@inject FinanceAssignmentStore Store
+@inject FinanceBillingNotesService BillingNotes
+@{
+    var rows = tables[tab].Apply(tab == 0 ? allRows : allRows.Take(1), Value);
+    var keys = rows.Select(row => FinanceAssignmentKey.Project(row.Key)).ToArray();
+    selection.RestrictTo(keys);
+}
+<button @onclick="() => tab = 0">Eerste tab</button><button @onclick="() => tab = 1">Tweede tab</button>
+<p role="status">@message</p>
+<FinanceAssignmentBulkBar Count="selection.Count" People="people" AssignRequested="Bulk" Clear="Clear" />
+<FinanceTableFilterForm State="tables[tab]" Changed="Changed" />
+<table><FinanceTableHeader State="tables[tab]" Changed="Changed" Selection="selection" VisibleKeys="keys" />
+<tbody>@foreach (var row in rows)
+{
+    var key = FinanceAssignmentKey.Project(row.Key);
+    <tr><td><input type="checkbox" aria-label="@($"Project {row.Key} selecteren")" checked="@selection.Contains(key)" @onchange="args => selection.Set(key, args.Value is true)" /></td>
+        <td>@row.Name</td><td><span aria-label="@($"Toegewezen aan {row.Key}")">@(snapshot.Assignments.GetValueOrDefault(key)?.Name ?? "Niet toegewezen")</span></td></tr>
+}</tbody></table>
+<div class="contract-notes-fixture"><FinanceContractNotes Ready="true" Locations="locations" Notes="billingNotes.Notes" /></div>
+@code {
+    private record Row(string Key, string Name);
+    private readonly Row[] allRows = [new("J1", "Project één"), new("J2", "Project twee"), new("J3", "Anders")];
+    private readonly FinanceTableState[] tables = [new([new("name", "Naam"), new("assignee", "Toegewezen aan")]), new([new("name", "Naam"), new("assignee", "Toegewezen aan")])];
+    private readonly FinanceAssignee[] people = [new() { Code = "AL", Name = "Alice" }, new() { Code = "BO", Name = "Bob" }];
+    private readonly FinanceRowSelection selection = new();
+    private FinanceAssignmentSnapshot snapshot = new(0, new Dictionary<string, FinanceAssignment>());
+    private int tab;
+    private string message = "";
+    private FinanceBillingNotesSnapshot billingNotes = new("", 0, new Dictionary<string, FinanceBillingNote>());
+    private ContractServiceLocation[] locations = [];
+    protected override async Task OnInitializedAsync()
+    {
+        snapshot = await Store.ReadAsync();
+        billingNotes = await BillingNotes.ReadAsync();
+        locations = WorkOrderLocations.From([("L1", "Testlocatie"), ("L1", "Testlocatie")]);
+    }
+    private object? Value(Row row, string key) => key == "name" ? row.Name : snapshot.Assignments.GetValueOrDefault(FinanceAssignmentKey.Project(row.Key))?.Name ?? "Niet toegewezen";
+    private void Changed() => StateHasChanged();
+    private void Clear() => selection.Clear();
+    private async Task Bulk(string? code)
+    {
+        var count = selection.Count;
+        snapshot = await Store.UpdateAsync(selection.Keys.ToDictionary(key => key, key => snapshot.Assignments.GetValueOrDefault(key)?.Revision ?? 0),
+            code, people.FirstOrDefault(person => person.Code == code)?.Name, "test-user");
+        selection.Clear();
+        message = $"{count} opgeslagen";
+    }
+}

@@ -36,15 +36,15 @@ class HubPdfViewer extends HTMLElement {
         this.stage = this.querySelector(".hub-pdf-stage");
         this.message = this.querySelector(".hub-pdf-message");
         this.position = this.querySelector(".hub-pdf-position");
-        if (this.dataset.sharepointUrl) {
+        for (const [fileUrl, label] of [[this.dataset.sharepointUrl, "Open PDF in Sharepoint"], [this.dataset.excelUrl, "Open Excel in Sharepoint"]]) {
             try {
-                const url = new URL(this.dataset.sharepointUrl);
+                const url = new URL(fileUrl);
                 if (url.protocol === "https:" && !url.username && !url.password) {
                     const link = document.createElement("a");
                     link.href = url.href;
                     link.target = "_blank";
                     link.rel = "noopener noreferrer";
-                    link.textContent = "Open in SharePoint ↗";
+                    link.textContent = label;
                     this.querySelector(".hub-pdf-external").append(link);
                 }
             } catch { /* An invalid optional link must not prevent rendering the PDF. */ }

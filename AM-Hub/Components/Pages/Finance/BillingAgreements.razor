@@ -1,0 +1,221 @@
+@page "/f/facturatieafspraken"
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@attribute [Microsoft.AspNetCore.Authorization.Authorize]
+@implements IDisposable
+@using AMHub.Services.Finance
+@using AM_Hub.Components.Shared
+@inject FinanceBillingNotesService Notes
+@inject ILogger<BillingAgreements> Logger
+@inject IJSRuntime JS
+
+<PageTitle>Facturatieafspraken | F-hub</PageTitle>
+<NavigationLock ConfirmExternalNavigation="@Dirty" OnBeforeInternalNavigation="BeforeNavigate" />
+<section class="agreements-page">
+    <header><h1>Facturatieafspraken</h1><p>Beheer de facturatieafspraken per servicelocatie.</p></header>
+    @if (error is not null) { <p class="error" role="alert">@error</p><button disabled="@busy" @onclick="LoadOverview">Opnieuw laden</button> }
+    @if (notice is not null) { <p role="status">@notice</p> }
+    @if (busy) { <p role="status">Gegevens worden verwerkt...</p> }
+    @if (overview is not null)
+    {
+        var rows = table.Apply(overview.Locations.Where(location => FinanceTableSearch.Matches(location, Columns, CellValue, tableSearch)), CellValue);
+        <section class="saved-locations" aria-labelledby="saved-locations-heading">
+            <h2 id="saved-locations-heading">Servicelocaties met afspraken</h2>
+            <div class="list-heading">
+                <input type="search" aria-label="Zoeken in alle afspraakkolommen" placeholder="Zoeken in alle kolommen..." @bind="tableSearch" @bind:event="oninput" />
+                <button type="button" aria-expanded="@(activeForm == "location")" disabled="@busy" @onclick='() => ToggleForm("location")'>Servicelocatie toevoegen</button>
+                @if (canAddTypes)
+                {
+                    <button type="button" aria-expanded="@(activeForm == "type")" disabled="@busy" @onclick='() => ToggleForm("type")'>Afspraaktype toevoegen</button>
+                }
+            </div>
+            @if (activeForm == "location")
+            {
+                <form class="location-search" aria-label="Servicelocatie toevoegen" @onsubmit="AddLocation" @onsubmit:preventDefault>
+                    <label for="location-query">Servicelocatienummer</label>
+                    <input id="location-query" class="location-number" placeholder="Nummer" @bind="query" @bind:event="oninput" maxlength="50" disabled="@busy" />
+                    @foreach (var type in overview.Catalog.Types)
+                    {
+                        <label class="@($"agreement-option{(draft.Contains(type.Id) ? " selected" : "")}")">
+                            <input type="checkbox" disabled="@busy" checked="@draft.Contains(type.Id)" @onchange="args => SelectType(type.Id, args.Value is true)" />
+                            @if (draft.Contains(type.Id)) { <span aria-hidden="true">✓</span> }
+                            <span>@type.Name</span>
+                        </label>
+                    }
+                    <button type="submit" disabled="@(busy || string.IsNullOrWhiteSpace(query) || draft.Count == 0)">Toevoegen</button>
+                    <button type="button" disabled="@busy" @onclick="CancelLocation">Annuleren</button>
+                </form>
+            }
+    @if (activeForm == "type" && canAddTypes)
+    {
+        <section class="type-editor">
+            <h2>Nieuw afspraaktype</h2>
+            <form @onsubmit="AddType" @onsubmit:preventDefault>
+                <label for="new-agreement-type">Naam afspraaktype</label>
+                <input id="new-agreement-type" maxlength="120" @bind="newType" @bind:event="oninput" disabled="@busy" />
+                <button type="submit" disabled="@(busy || string.IsNullOrWhiteSpace(newType))">Afspraaktype opslaan</button>
+            </form>
+        </section>
+    }
+            <FinanceTableFilterForm State="table" Changed="TableChanged" />
+            <div class="table-scroll">
+                <table>
+                    <FinanceTableHeader State="table" Changed="TableChanged" />
+                    <tbody>
+                        @foreach (var location in rows)
+                        {
+                            <tr @key="location.Number">
+                                <td><span class="location-number-link"><BusinessCentralLink Page="11333014" RecordNumber="@location.Number" RecordLabel="servicelocatie" /> @location.Number</span></td>
+                                <td>@location.Name</td>
+                                <td>
+                                    @{
+                                        var chosen = overview.Catalog.Types.Where(type => overview.Catalog.Locations[location.Number].TypeIds.Contains(type.Id)).ToArray();
+                                        var remaining = overview.Catalog.Types.Except(chosen).ToArray();
+                                    }
+                                    @for (var index = 0; index < chosen.Length; index++)
+                                    {
+                                        var type = chosen[index];
+                                        <span class="agreement-chip">@type.Name<button type="button" class="remove-agreement" disabled="@busy" aria-label="@($"{type.Name} verwijderen van {location.Number}")" @onclick="() => ChangeAgreement(location.Number, type.Id, false)">×</button></span>@if (index < chosen.Length - 1) { <span>, </span> }
+                                    }
+                                    <span class="agreement-add">
+                                        <button type="button" class="add-agreement" disabled="@busy" aria-label="@($"Afspraak toevoegen aan {location.Number}")" aria-expanded="@(openMenu == location.Number)" @onclick="() => openMenu = openMenu == location.Number ? null : location.Number">+</button>
+                                        @if (openMenu == location.Number)
+                                        {
+                                            <div class="agreement-dropdown" aria-label="@($"Beschikbare afspraken voor {location.Number}")">
+                                                @foreach (var type in remaining)
+                                                { <button type="button" disabled="@busy" @onclick="() => ChangeAgreement(location.Number, type.Id, true)">@type.Name</button> }
+                                                @if (remaining.Length == 0) { <span>Alle afspraaktypen zijn al toegevoegd.</span> }
+                                            </div>
+                                        }
+                                    </span>
+                                </td>
+                            </tr>
+                        }
+                        @if (rows.Length == 0) { <tr><td colspan="3">Geen servicelocaties met afspraken gevonden.</td></tr> }
+                    </tbody>
+                </table>
+            </div>
+            <p class="result-count">@rows.Length van @overview.Locations.Length resultaten</p>
+        </section>
+    }
+
+</section>
+
+@code {
+    [SupplyParameterFromQuery(Name = "locatie")] public string? LocationNumber { get; set; }
+    private readonly CancellationTokenSource cancellation = new();
+    private string query = "", newType = "";
+
+    private BillingAgreementsOverview? overview;
+
+
+    private HashSet<string> draft = new(StringComparer.Ordinal);
+    private bool busy, canAddTypes;
+    private string? error, notice, loadedParameter, openMenu, activeForm;
+    private void ToggleForm(string form) => activeForm = activeForm == form ? null : form;
+    private void CancelLocation() { draft.Clear(); query = ""; activeForm = null; }
+    private bool Dirty => draft.Count > 0;
+    private string AgreementNames(string number) => string.Join(", ", overview!.Catalog.Types.Where(type =>
+        overview.Catalog.Locations.GetValueOrDefault(number)?.TypeIds.Contains(type.Id, StringComparer.Ordinal) == true).Select(type => type.Name));
+    protected override async Task OnInitializedAsync() => await LoadOverview();
+    private async Task LoadOverview()
+    {
+        busy = true;
+        try
+        {
+            overview = await Notes.GetOverviewAsync(cancellation.Token);
+            try { canAddTypes = await Notes.CanAddTypesAsync(cancellation.Token); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            { canAddTypes = false; Fail(ex, "Je rechten voor nieuwe afspraaktypen konden niet worden bepaald. Bestaande typen blijven beschikbaar."); }
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception ex) { Fail(ex, "De afspraken konden niet worden geladen."); }
+        finally { busy = false; }
+    }
+    protected override Task OnParametersSetAsync()
+    {
+        if (!string.IsNullOrWhiteSpace(LocationNumber) && LocationNumber != loadedParameter)
+        { loadedParameter = LocationNumber; FilterNumber(LocationNumber); }
+        return Task.CompletedTask;
+    }
+    private static readonly FinanceTableColumn[] Columns = [new("number", "Servicelocatienummer"), new("name", "Omschrijving"), new("agreements", "Facturatieafspraken")];
+    private readonly FinanceTableState table = new(Columns);
+    private string tableSearch = "";
+    private object? CellValue(ContractServiceLocation location, string key) => key switch
+    {
+        "number" => location.Number, "name" => location.Name,
+        "agreements" => AgreementNames(location.Number), _ => null
+    };
+    private void TableChanged() => StateHasChanged();
+    private void FilterNumber(string number)
+    {
+        tableSearch = "";
+        foreach (var filter in table.Filters.ToArray()) table.RemoveFilter(filter.Id);
+        table.OpenFilter("number"); table.DraftOperator = "="; table.DraftValue = number; table.AddFilter();
+    }
+    private void SelectType(string id, bool enabled) { if (enabled) draft.Add(id); else draft.Remove(id); }
+    private async Task AddLocation()
+    {
+        if (busy || draft.Count == 0 || string.IsNullOrWhiteSpace(query)) return;
+        busy = true; error = notice = null;
+        try
+        {
+            var number = query.Trim();
+            // Adding is additive, including when the location already has agreements.
+            var latest = await Notes.ReadCatalogAsync(cancellation.Token);
+            var previous = latest.Locations.GetValueOrDefault(number);
+            await Notes.SaveSelectionAsync(number, (previous?.TypeIds ?? []).Concat(draft).Distinct().ToArray(), previous?.Revision ?? 0, cancellation.Token);
+            overview = await Notes.GetOverviewAsync(cancellation.Token);
+            draft.Clear(); query = ""; openMenu = null; activeForm = null;
+            notice = "Servicelocatie toegevoegd.";
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception ex) { Fail(ex, "De servicelocatie kon niet worden toegevoegd. Je invoer is behouden."); }
+        finally { busy = false; }
+    }
+    private async Task ChangeAgreement(string number, string id, bool add)
+    {
+        if (busy || overview is null) return;
+        busy = true; error = notice = null;
+        try
+        {
+            var previous = overview.Catalog.Locations[number];
+            var ids = add ? previous.TypeIds.Append(id).Distinct().ToArray() : previous.TypeIds.Where(value => value != id).ToArray();
+            await Notes.SaveSelectionAsync(number, ids, previous.Revision, cancellation.Token);
+            overview = await Notes.GetOverviewAsync(cancellation.Token);
+            openMenu = null;
+            notice = add ? "Afspraak toegevoegd." : "Afspraak verwijderd.";
+        }
+        catch (FinanceBillingNoteConflictException)
+        {
+            error = "Een andere gebruiker heeft de afspraken gewijzigd. De actuele afspraken worden geladen; probeer de wijziging opnieuw.";
+            await LoadOverview();
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception ex) { Fail(ex, "De wijziging kon niet worden opgeslagen. Probeer het opnieuw."); }
+        finally { busy = false; }
+    }
+    private async Task AddType()
+    {
+        if (busy) return;
+        busy = true; error = notice = null;
+        try
+        {
+            var saved = await Notes.AddTypeAsync(newType, cancellation.Token);
+            if (overview is not null) overview = overview with { Catalog = saved };
+            newType = ""; notice = "Afspraaktype toegevoegd.";
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception ex) { Fail(ex, "Het afspraaktype kon niet worden toegevoegd."); }
+        finally { busy = false; }
+    }
+    private async Task BeforeNavigate(Microsoft.AspNetCore.Components.Routing.LocationChangingContext context)
+    {
+        if (Dirty && !await JS.InvokeAsync<bool>("confirm", "Er zijn niet-opgeslagen facturatieafspraken. Wil je deze pagina verlaten?")) context.PreventNavigation();
+    }
+    private void Fail(Exception ex, string fallback)
+    {
+        Logger.LogWarning("Facturatieafspraak verwerken mislukt ({ErrorType}).", ex.GetType().Name);
+        error = ex is ArgumentException or UnauthorizedAccessException ? ex.Message : fallback;
+    }
+    public void Dispose() { cancellation.Cancel(); cancellation.Dispose(); }
+}

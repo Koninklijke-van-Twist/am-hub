@@ -3,8 +3,12 @@
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @implements IDisposable
 @using AMHub.Services.ServiceCoordination
+@using AMHub.Services.Finance
+@using AM_Hub.Components.Shared
 @inject CoordinatorReportService ReportsService
+@inject FinanceStaffDirectory StaffDirectory
 @inject ILogger<Reports> Logger
+@inject TimeProvider Clock
 
 <PageTitle>Rapporten | SC-Hub</PageTitle>
 
@@ -16,16 +20,16 @@
     </header>
     @if (!string.IsNullOrWhiteSpace(CheckedNumber))
     {
-        <p role="status">Status van werkorder @CheckedNumber gewijzigd naar Checked.</p>
+        <p role="status">Status van werkorder @CheckedNumber gewijzigd naar Gecontroleerd.</p>
     }
     <div class="manager-picker">
             <label class="coordinator-filter">
                 <span>Servicecoördinator</span>
                 <select @bind="selectedCoordinator" @bind:after="LoadAsync" disabled="@loading">
                     <option value="">Mijn rapporten</option>
-                    @foreach (var coordinator in CoordinatorReportService.SelectableCoordinators)
+                    @foreach (var coordinator in selectableCoordinators)
                     {
-                        <option value="@coordinator">@coordinator</option>
+                        <option value="@coordinator">@(coordinatorNames.GetValueOrDefault(coordinator, coordinator)) (@coordinator)</option>
                     }
                 </select>
             </label>
@@ -49,23 +53,19 @@
         {
             var rows = SortedRows;
             var total = rows.Count;
+            <FinanceTableFilterForm State="table" Changed="TableChanged" />
             <div class="table-scroll">
                 <table aria-label="Werkorders met directe onderliggende werkorders">
-                    <thead><tr>
-                        @foreach (var column in Columns)
-                        {
-                            <th scope="col" aria-sort="@(sort == column.Key ? descending ? "descending" : "ascending" : "none")">
-                                <button type="button" @onclick="() => Sort(column.Key)">@column.Label <span aria-hidden="true">@(sort == column.Key ? descending ? "↓" : "↑" : "↕")</span></button>
-                            </th>
-                        }
-                    </tr></thead>
+                    <FinanceTableHeader State="table" Changed="TableChanged">
+                        <LeadingHeader><th scope="col" class="bc-column"><span class="visually-hidden">Business Central</span></th></LeadingHeader>
+                    </FinanceTableHeader>
                     <tbody>
                         @foreach (var order in rows)
                         {
                             @WorkOrderRow(order, false)
                             @if (IsExpanded(order.Number))
                             {
-                                @foreach (var child in SortRows(children.GetValueOrDefault(order.Number) ?? []))
+                                @foreach (var child in table.SortRows((children.GetValueOrDefault(order.Number) ?? []).Where(child => !IsFiltered || Matches(child)), CellValue))
                                 {
                                     @WorkOrderRow(child, true)
                                 }
@@ -95,39 +95,32 @@
     private string? error;
     private string search = "";
     private string selectedCoordinator = "";
-    private string sort = "date";
-    private bool descending = true;
-    private static readonly (string Key, string Label)[] Columns =
-        [("number", "Werkorder nummer"), ("task", "Taak"), ("description", "Taak omschrijving"), ("location", "Servicelocatie"), ("resource", "Monteur"), ("date", "Datum"), ("status", "Status")];
-
+    private string[] selectableCoordinators = [];
+    private Dictionary<string, string> coordinatorNames = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly FinanceTableColumn[] Columns =
+        [new("number", "Werkorder nummer"), new("task", "Taak"), new("description", "Taak omschrijving"), new("location", "Servicelocatie"), new("resource", "Monteur"), new("date", "Datum", FinanceColumnKind.Date), new("status", "Status")];
+    private readonly FinanceTableState table = new(Columns);
+    private bool IsFiltered => table.Filters.Count > 0 || !string.IsNullOrWhiteSpace(search);
+    private static object? CellValue(ReportWorkOrder order, string key) => key switch
+    {
+        "number" => order.Number, "task" => order.TaskCode, "description" => order.Description,
+        "location" => order.ServiceLocationDescription, "resource" => order.ResourceName,
+        "date" => order.Date is { } date && date > DateOnly.MinValue ? date : null,
+        "status" => ReportWorkOrderStatus.Display(order.Status), _ => null
+    };
+    private void TableChanged() => StateHasChanged();
     private string Search { get => search; set => search = value; }
     private List<ReportWorkOrder> SortedRows
     {
         get
         {
-            return SortRows(orders.Where(order => string.IsNullOrWhiteSpace(order.ParentNumber)
-                && (Matches(order) || (children.GetValueOrDefault(order.Number)?.Any(Matches) ?? false))));
+            return table.SortRows(orders.Where(order => string.IsNullOrWhiteSpace(order.ParentNumber)
+                && (Matches(order) || (children.GetValueOrDefault(order.Number)?.Any(Matches) ?? false))), CellValue).ToList();
         }
     }
-    private bool Matches(ReportWorkOrder order) => string.IsNullOrWhiteSpace(search) ||
-        new[] { order.Number, order.TaskCode, order.Description, order.ServiceLocationDescription, order.ResourceName, order.Status, order.Date?.ToString("dd-MM-yyyy") }
-            .Any(value => value?.Contains(search.Trim(), StringComparison.OrdinalIgnoreCase) == true);
-    private List<ReportWorkOrder> SortRows(IEnumerable<ReportWorkOrder> rows)
-    {
-            Func<ReportWorkOrder, string> key = sort switch
-            {
-                "task" => order => order.TaskCode,
-                "description" => order => order.Description,
-                "resource" => order => order.ResourceName,
-                "location" => order => order.ServiceLocationDescription,
-                "date" => order => order.Date?.ToString("yyyy-MM-dd") ?? "",
-                "status" => order => order.Status,
-                _ => order => order.Number
-            };
-            return (descending ? rows.OrderByDescending(key, StringComparer.CurrentCultureIgnoreCase)
-                : rows.OrderBy(key, StringComparer.CurrentCultureIgnoreCase)).ThenBy(order => order.Number).ToList();
-    }
-    private bool IsExpanded(string number) => expanded.Contains(number) || !string.IsNullOrWhiteSpace(search);
+    private bool Matches(ReportWorkOrder order) => FinanceTableSearch.Matches(order, Columns, CellValue, search)
+        && table.Apply([order], CellValue).Length > 0;
+    private bool IsExpanded(string number) => expanded.Contains(number) || IsFiltered;
     private void Toggle(string number)
     {
         if (!children.ContainsKey(number)) return;
@@ -136,6 +129,7 @@
     private RenderFragment WorkOrderRow(ReportWorkOrder order, bool child) => @<tr @key="order.Number"
         class="@(child ? "child-order" : children.ContainsKey(order.Number) ? "parent-order expandable" : "parent-order")"
         @onclick="() => { if (!child) Toggle(order.Number); }">
+        <td class="bc-column" @onclick:stopPropagation="true"><BusinessCentralLink Page="11333028" RecordNumber="@order.Number" RecordLabel="werkorder" /></td>
         <td>
             @if (!child && children.ContainsKey(order.Number))
             {
@@ -154,20 +148,28 @@
         </td>
         <td>@order.TaskCode</td><td>@order.Description</td><td>@order.ServiceLocationDescription</td><td>@order.ResourceName</td>
         <td class="date">@(order.Date is { } date && date != DateOnly.MinValue ? date.ToString("dd-MM-yyyy") : "—")</td>
-        <td><span class="order-status">@order.Status</span></td>
+        <td><span class="order-status">@ReportWorkOrderStatus.Display(order.Status)</span></td>
     </tr>;
-    private void Sort(string key)
+    protected override Task OnInitializedAsync()
     {
-        descending = sort == key && !descending;
-        sort = key;
+        table.Sort("date"); table.Sort("date");
+        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(Clock.GetUtcNow(), TimeZoneInfo.FindSystemTimeZoneById("Europe/Amsterdam")).DateTime);
+        table.OpenFilter("date");
+        table.DraftOperator = "=";
+        table.DraftValue = ReportDefaultDate.TwoWorkingDaysBefore(today).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        table.AddFilter();
+        return LoadAsync();
     }
-    protected override Task OnInitializedAsync() => LoadAsync();
     private async Task LoadAsync()
     {
         loading = true;
         error = null;
         try
         {
+            selectableCoordinators = await ReportsService.GetSelectableCoordinatorsAsync(lifetime.Token);
+            if (selectableCoordinators.Length > 0)
+                coordinatorNames = (await StaffDirectory.GetAsync(lifetime.Token)).ToDictionary(person => person.Code, person => person.DisplayName, StringComparer.OrdinalIgnoreCase);
+            if (!selectableCoordinators.Contains(selectedCoordinator, StringComparer.OrdinalIgnoreCase)) selectedCoordinator = "";
             orders = await ReportsService.GetAsync(lifetime.Token, string.IsNullOrEmpty(selectedCoordinator) ? null : selectedCoordinator);
             children = orders.Where(order => !string.IsNullOrWhiteSpace(order.ParentNumber))
                 .GroupBy(order => order.ParentNumber, StringComparer.Ordinal)

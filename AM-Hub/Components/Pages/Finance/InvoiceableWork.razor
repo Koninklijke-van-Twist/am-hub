@@ -1,0 +1,521 @@
+@page "/f/te-factureren-werk"
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@attribute [Microsoft.AspNetCore.Authorization.Authorize]
+@implements IAsyncDisposable
+@inject AMHub.Services.Finance.FinanceContractOverview Overview
+@inject AMHub.Services.Finance.TrialWorkOrderOverview TrialOverview
+@inject AMHub.Services.Finance.CorrectiveWorkOrderOverview CorrectiveOverview
+@inject AMHub.Services.Finance.InstallmentOverview InstallmentOverview
+@inject FinanceAssignmentService AssignmentService
+@inject FinanceStaffSettingsService StaffSettings
+@inject FinanceCurrentAssignee CurrentAssignee
+@inject FinanceBillingNotesService BillingNotesService
+@inject ILogger<InvoiceableWork> Logger
+@using AM_Hub.Components.Shared
+@using AMHub.Services.Finance
+
+<PageTitle>Te factureren werk | F-hub</PageTitle>
+@{
+    var visibleContracts = activeTab == 0 ? FilterContracts() : [];
+    var visibleProjects = activeTab is 1 or 2 ? FilterProjects() : [];
+    var visibleInstallments = activeTab == 3 ? FilterInstallments() : [];
+    var amounts = activeTab switch
+    {
+        0 => visibleContracts.Select(number => ContractValue(number, "amount") as decimal?),
+        1 or 2 => visibleProjects.Select(project => (decimal?)project.Amount),
+        _ => visibleInstallments.Select(line => line.InvoiceAmount)
+    };
+    var total = FinanceTableTotal.Calculate(amounts, CurrentFetchedAt is not null);
+    var visibleKeys = activeTab switch
+    {
+        0 => visibleContracts.Select(FinanceAssignmentKey.Contract).ToArray(),
+        1 or 2 => visibleProjects.Select(project => FinanceAssignmentKey.Project(project.JobNumber)).ToArray(),
+        _ => visibleInstallments.Select(FinanceAssignmentKey.Installment).OfType<string>().ToArray()
+    };
+    CurrentSelection.RestrictTo(visibleKeys);
+}
+<section class="invoice-page">
+    <header>
+        <div>
+            <h1>Te factureren werk</h1>
+            <p>Overzicht van al het werk dat nog gefactureerd moet worden.</p>
+        </div>
+        <div class="tab-total" role="status" aria-label="@($"Totaalbedrag {tabs[activeTab]}")">
+            <strong>@(total?.ToString("C2", System.Globalization.CultureInfo.GetCultureInfo("nl-NL")) ?? "—")</strong>
+            @if (IsFiltered) { <small>(Gefilterde weergave)</small> }
+        </div>
+    </header>
+    <div class="invoice-tabs" role="tablist" aria-label="Soort werk">
+        @for (var i = 0; i < tabs.Length; i++)
+        {
+            var index = i;
+            <button id="@($"invoice-tab-{index}")" role="tab" aria-selected="@(activeTab == index)"
+                    aria-controls="invoice-panel" class="@(activeTab == index ? "selected" : "")"
+                    @onclick="() => activeTab = index">@tabs[index]</button>
+        }
+    </div>
+    <div id="invoice-panel" class="invoice-panel" role="tabpanel" aria-labelledby="@($"invoice-tab-{activeTab}")">
+        @if (assignmentLoadError is not null || staffError is not null || assignmentError is not null)
+        {
+            <p class="assignment-error" role="alert">@(assignmentError ?? assignmentLoadError ?? staffError)</p>
+            @if (assignmentLoadError is not null || staffError is not null)
+            {
+                <button type="button" class="assignment-retry" @onclick="LoadAssignmentData" disabled="@assignmentBusy">Opnieuw laden</button>
+            }
+        }
+        @if (assignmentNotice is not null) { <p class="assignment-notice" role="status">@assignmentNotice</p> }
+        @if (myFilterError is not null) { <p class="assignment-error" role="alert">@myFilterError</p> }
+        @if (!staffReady && staffError is null) { <p class="assignment-notice" role="status">Medewerkers worden geladen...</p> }
+        @if (staffReady && people.Count == 0) { <p class="assignment-notice">Er zijn geen medewerkers beschikbaar voor toewijzing. Voeg medewerkers toe in BB-hub → F-hub → Te factureren werk.</p> }
+        <FinanceAssignmentBulkBar @key="activeTab" Count="CurrentSelection.Count" People="people" Disabled="@(!CanAssign)"
+                                  AssignRequested="AssignSelection" Clear="ClearSelection" />
+        @if (activeTab == 0)
+        {
+            <div class="list-heading">
+                <input type="search" aria-label="Zoeken in alle contractkolommen" placeholder="Zoeken in alle kolommen..." @bind="search" @bind:event="oninput" />
+                <button class="my-assignments" aria-pressed="@onlyMine" disabled="@myFilterBusy" @onclick="ToggleMine">Aan mij toegewezen</button>
+            </div>
+            @if (billingNotesError is not null)
+            {
+                <p class="assignment-error" role="alert">@billingNotesError</p>
+            }
+            @if (state.Error is not null)
+            {
+                <p role="alert">@state.Error</p>
+            }
+            @if (state.Snapshot is null)
+            {
+                <p role="status">@(state.Refreshing ? "Het eerste overzicht wordt op de achtergrond opgebouwd. Dit kan enkele minuten duren." : "Er is nog geen volledig opgehaald overzicht beschikbaar.")</p>
+            }
+            else
+            {
+                var filtered = visibleContracts;
+                <FinanceTableFilterForm @key="CurrentTable" State="CurrentTable" Changed="TableChanged" />
+                <div class="table-scroll">
+                    <table>
+                        <FinanceTableHeader State="CurrentTable" Changed="TableChanged" AdditionalFilters="MineFilters" AdditionalFilterRemoved="RemoveMineFilter" Selection="CurrentSelection" VisibleKeys="visibleKeys" SelectionEnabled="CanAssign" />
+                        <tbody>
+                            @foreach (var number in filtered)
+                            {
+                                <tr @key="number">
+                                    <td class="row-selection"><input type="checkbox" aria-label="@($"Contract {number} selecteren")" checked="@CurrentSelection.Contains(FinanceAssignmentKey.Contract(number))" disabled="@(!CanAssign)" @onchange="args => SelectRow(FinanceAssignmentKey.Contract(number), args)" /></td>
+                                    <td><span class="contract-number"><BusinessCentralLink Page="11333015" RecordNumber="@number" KeyField="Contract No." RecordLabel="contract" /> @number</span></td>
+                                    <td>@ContractDescription(number)</td><td class="date">@MaintenanceDate(number)</td><td>@ContractAmount(number)</td>
+                                    <td><FinanceContractNotes Ready="@(billingNotesReady && ContractLocations(number) is not null)"
+                                        RefreshRequired="@(ContractLocations(number) is null)" Unavailable="@(billingNotesError is not null)"
+                                        Locations="@(ContractLocations(number) ?? [])" Notes="billingNotes.Notes" /></td>
+                                    <td><BusinessCentralLink Page="11332874" RecordNumber="@number" KeyField="LVS_Contract No." RecordLabel="factureerbare planningsregels voor contract" /></td>
+                                    <td>@AssignmentLabel(FinanceAssignmentKey.Contract(number))</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                @if (filtered.Length == 0)
+                {
+                    <p role="status">@(contracts.Count == 0 ? "Er zijn geen contracten klaar om te factureren." : "Geen contracten voldoen aan de zoekopdracht en filters.")</p>
+                }
+                <p class="result-count">@filtered.Length resultaten</p>
+            }
+        }
+        else if (activeTab is 1 or 2)
+        {
+            var workOrderState = activeTab == 1 ? trialState : correctiveState;
+            @if (billingNotesError is not null) { <p class="assignment-error" role="alert">@billingNotesError</p> }
+            <div class="list-heading">
+                <input type="search" aria-label="Zoeken in alle projectkolommen" placeholder="Zoeken in alle kolommen..." @bind="WorkOrderSearch" @bind:event="oninput" />
+                <button class="my-assignments" aria-pressed="@onlyMine" disabled="@myFilterBusy" @onclick="ToggleMine">Aan mij toegewezen</button>
+            </div>
+            @if (workOrderState.Error is not null)
+            {
+                <p role="alert">@workOrderState.Error</p>
+            }
+            @if (workOrderState.Snapshot is null)
+            {
+                <p role="status">@(workOrderState.Refreshing ? $"De werkorders voor {tabs[activeTab].ToLowerInvariant()} worden op de achtergrond opgehaald." : "Er is nog geen volledig opgehaald overzicht beschikbaar.")</p>
+            }
+            else
+            {
+                var filteredTrials = visibleProjects;
+                <FinanceTableFilterForm @key="CurrentTable" State="CurrentTable" Changed="TableChanged" />
+                <div class="table-scroll">
+                    <table>
+                        <FinanceTableHeader State="CurrentTable" Changed="TableChanged" AdditionalFilters="MineFilters" AdditionalFilterRemoved="RemoveMineFilter" Selection="CurrentSelection" VisibleKeys="visibleKeys" SelectionEnabled="CanAssign" />
+                        <tbody>
+                            @foreach (var order in filteredTrials)
+                            {
+                                <tr @key="order.JobNumber">
+                                    <td class="row-selection"><input type="checkbox" aria-label="@($"Project {order.JobNumber} selecteren")" checked="@CurrentSelection.Contains(FinanceAssignmentKey.Project(order.JobNumber))" disabled="@(!CanAssign)" @onchange="args => SelectRow(FinanceAssignmentKey.Project(order.JobNumber), args)" /></td>
+                                    <td><span class="contract-number"><BusinessCentralLink Page="88" RecordNumber="@order.JobNumber" KeyField="No." RecordLabel="project" /> @order.JobNumber</span></td>
+                                    <td>@order.TypeLabel</td>
+                                    <td class="date">@(order.LastMaintenanceDate?.ToString("dd-MM-yyyy") ?? "—")</td>
+                                    <td>@(string.IsNullOrWhiteSpace(order.BillToCustomerNumber) ? "—" : order.BillToCustomerNumber)</td>
+                                    <td>@order.Amount.ToString("C2", System.Globalization.CultureInfo.GetCultureInfo("nl-NL"))</td>
+                                    <td><FinanceContractNotes Ready="@(billingNotesReady && order.Locations is not null)"
+                                        RefreshRequired="@(order.Locations is null)" Unavailable="@(billingNotesError is not null)"
+                                        Locations="@(order.Locations ?? [])" Notes="billingNotes.Notes" /></td>
+                                    <td>@AssignmentLabel(FinanceAssignmentKey.Project(order.JobNumber))</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                @if (filteredTrials.Length == 0)
+                {
+                    <p role="status">@(workOrderState.Snapshot.Projects.Length == 0 ? $"Er zijn geen projecten voor {tabs[activeTab].ToLowerInvariant()}." : "Geen projecten voldoen aan de zoekopdracht en filters.")</p>
+                }
+                <p class="result-count">@filteredTrials.Length resultaten</p>
+            }
+        }
+        else
+        {
+            <div class="list-heading">
+                <input type="search" aria-label="Zoeken in alle termijnkolommen" placeholder="Zoeken in alle kolommen..." @bind="installmentSearch" @bind:event="oninput" />
+                <button class="my-assignments" aria-pressed="@onlyMine" disabled="@myFilterBusy" @onclick="ToggleMine">Aan mij toegewezen</button>
+            </div>
+            @if (installmentState.Error is not null) { <p role="alert">@installmentState.Error</p> }
+            @if (installmentState.Snapshot is null)
+            {
+                <p role="status">@(installmentState.Refreshing ? "De termijnen worden op de achtergrond opgehaald." : "Er is nog geen volledig opgehaald overzicht beschikbaar.")</p>
+            }
+            else
+            {
+                var filteredInstallments = visibleInstallments;
+                @if (filteredInstallments.Any(line => FinanceAssignmentKey.Installment(line) is null))
+                {
+                    <p class="assignment-notice">Ververs Termijnen om de unieke regelsleutels op te halen. Daarna kun je deze regels toewijzen.</p>
+                }
+                <FinanceTableFilterForm @key="CurrentTable" State="CurrentTable" Changed="TableChanged" />
+                <div class="table-scroll">
+                    <table>
+                        <FinanceTableHeader State="CurrentTable" Changed="TableChanged" AdditionalFilters="MineFilters" AdditionalFilterRemoved="RemoveMineFilter" Selection="CurrentSelection" VisibleKeys="visibleKeys" SelectionEnabled="CanAssign" />
+                        <tbody>
+                            @foreach (var line in filteredInstallments)
+                            {
+                                var lineKey = FinanceAssignmentKey.Installment(line);
+                                <tr>
+                                    <td class="row-selection"><input type="checkbox" aria-label="@($"Termijn {line.Description} voor {line.CustomerNumber} selecteren")" checked="@CurrentSelection.Contains(lineKey)" disabled="@(!CanAssign || lineKey is null)" @onchange="args => SelectRow(lineKey, args)" /></td>
+                                    <td>@(string.IsNullOrWhiteSpace(line.Description) ? "—" : line.Description)</td>
+                                    <td>@(string.IsNullOrWhiteSpace(line.CustomerNumber) ? "—" : line.CustomerNumber)</td>
+                                    <td>@(string.IsNullOrWhiteSpace(line.CustomerName) ? "—" : line.CustomerName)</td>
+                                    <td class="date">@(line.PlannedInvoiceDate > DateOnly.MinValue ? line.PlannedInvoiceDate.Value.ToString("dd-MM-yyyy") : "—")</td>
+                                    <td>@(line.InvoiceAmount?.ToString("C2", System.Globalization.CultureInfo.GetCultureInfo("nl-NL")) ?? "—")</td>
+                                    <td>@AssignmentLabel(lineKey)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                @if (filteredInstallments.Length == 0)
+                {
+                    <p role="status">@(installmentState.Snapshot.Lines.Length == 0 ? "Er zijn geen openstaande termijnen." : "Geen termijnen voldoen aan de zoekopdracht en filters.")</p>
+                }
+                <p class="result-count">@filteredInstallments.Length resultaten</p>
+            }
+        }
+        <div class="refresh-status">
+            @if (CurrentFetchedAt is { } fetchedAt)
+            {
+                <p>Laatst volledig opgehaald: @TimeZoneInfo.ConvertTime(fetchedAt, TimeZoneInfo.FindSystemTimeZoneById("Europe/Amsterdam")).ToString("dd-MM-yyyy HH:mm") (Nederlandse tijd).</p>
+            }
+            <button @onclick="RefreshActive" disabled="@CurrentRefreshing">@(CurrentRefreshing ? "Wordt vernieuwd..." : "Verversen")</button>
+        </div>
+    </div>
+</section>
+
+@code {
+    private FinanceBillingNotesSnapshot billingNotes = new("", 0, new Dictionary<string, FinanceBillingNote>());
+    private bool billingNotesReady;
+    private string? billingNotesError;
+    private ContractServiceLocation[]? ContractLocations(string number) => state.Snapshot?.Locations?.GetValueOrDefault(number);
+
+    private string NotesText(IReadOnlyList<ContractServiceLocation>? locations)
+    {
+        if (locations is null) return "Ververs dit overzicht om de servicelocaties op te halen.";
+        if (!billingNotesReady) return billingNotesError is not null ? "Bijzonderheden niet beschikbaar" : "Bijzonderheden worden geladen...";
+        var text = FinanceBillingSummary.Format(locations, billingNotes.Notes);
+        return text.Length == 0 ? "Geen bijzonderheden vastgelegd" : text;
+    }
+    private async Task ReadBillingNotes()
+    {
+        try
+        {
+            var snapshot = await BillingNotesService.ReadAsync(cancellation.Token);
+            if (snapshot.Scope != billingNotes.Scope || snapshot.Version >= billingNotes.Version) billingNotes = snapshot;
+            billingNotesReady = true;
+            billingNotesError = null;
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            billingNotesError = "De facturatieafspraken konden niet worden geladen. Eerder geladen afspraken kunnen verouderd zijn.";
+            Logger.LogWarning("Facturatieafspraken laden mislukt ({ErrorType}).", ex.GetType().Name);
+        }
+    }
+    private readonly FinanceRowSelection[] selections = [new(), new(), new(), new()];
+    private FinanceRowSelection CurrentSelection => selections[activeTab];
+    private FinanceAssignmentSnapshot assignments = new(0, new Dictionary<string, FinanceAssignment>());
+    private IReadOnlyList<FinanceAssignee> people = [];
+    private bool assignmentsReady, staffReady, assignmentBusy;
+    private string? assignmentLoadError, staffError, assignmentError, assignmentNotice;
+    private bool CanAssign => assignmentsReady && staffReady && !assignmentBusy;
+    private FinanceAssignment? AssignmentFor(string? key) => key is null ? null : assignments.Assignments.GetValueOrDefault(key);
+    private string AssignmentLabel(string? key)
+    {
+        var assignment = AssignmentFor(key);
+        return assignment?.Code is not { } code ? "Niet toegewezen"
+            : people.FirstOrDefault(person => person.Code == code)?.DisplayName ?? assignment.Name ?? code;
+    }
+    private void SelectRow(string? key, ChangeEventArgs args)
+    { if (CanAssign && key is not null) CurrentSelection.Set(key, args.Value is true); }
+    private void ClearSelection() => CurrentSelection.Clear();
+    private void ApplyAssignments(FinanceAssignmentSnapshot snapshot)
+    {
+        if (snapshot.Scope != assignments.Scope)
+        {
+            foreach (var selection in selections) selection.Clear();
+            assignments = snapshot;
+        }
+        else if (snapshot.Version >= assignments.Version) assignments = snapshot;
+    }
+
+    private async Task ReadAssignments()
+    {
+        try
+        {
+            ApplyAssignments(await AssignmentService.ReadAsync(cancellation.Token));
+            assignmentsReady = true;
+            assignmentLoadError = null;
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            assignmentsReady = false;
+            assignmentLoadError = "Toewijzingen konden niet worden geladen. Je kunt nu geen wijzigingen opslaan.";
+            Logger.LogWarning("Toewijzingen laden mislukt ({ErrorType}).", ex.GetType().Name);
+        }
+    }
+
+    private async Task LoadAssignmentData()
+    {
+        await ReadAssignments();
+        try
+        {
+            people = await StaffSettings.GetAllowedAsync(cancellation.Token);
+            staffReady = true;
+            staffError = null;
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            staffReady = false;
+            staffError = "Medewerkers konden niet uit Mímir worden geladen. Probeer het opnieuw.";
+            Logger.LogWarning("Medewerkers laden mislukt ({ErrorType}).", ex.GetType().Name);
+        }
+    }
+
+    private Task AssignSelection(string? code)
+    {
+        var visible = activeTab switch
+        {
+            0 => FilterContracts().Select(FinanceAssignmentKey.Contract),
+            1 or 2 => FilterProjects().Select(project => FinanceAssignmentKey.Project(project.JobNumber)),
+            _ => FilterInstallments().Select(FinanceAssignmentKey.Installment).OfType<string>()
+        };
+        CurrentSelection.RestrictTo(visible);
+        return SaveAssignments(CurrentSelection.Keys.ToDictionary(key => key, key => AssignmentFor(key)?.Revision ?? 0, StringComparer.Ordinal), code);
+    }
+
+    private async Task SaveAssignments(IReadOnlyDictionary<string, long> expected, string? code)
+    {
+        if (!CanAssign || expected.Count == 0) return;
+        assignmentBusy = true;
+        assignmentError = null;
+        assignmentNotice = null;
+        var selection = CurrentSelection;
+        try
+        {
+            ApplyAssignments(await AssignmentService.AssignAsync(expected, code, cancellation.Token));
+            selection.Clear();
+            assignmentNotice = code is null ? $"Toewijzing verwijderd voor {expected.Count} regel(s)."
+                : $"Toewijzing opgeslagen voor {expected.Count} regel(s).";
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (FinanceAssignmentConflictException ex)
+        {
+            await ReadAssignments();
+            assignmentError = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            assignmentError = ex is InvalidOperationException or UnauthorizedAccessException ? ex.Message
+                : "De toewijzing kon niet worden opgeslagen. Probeer het opnieuw.";
+            Logger.LogWarning("Toewijzing opslaan mislukt ({ErrorType}).", ex.GetType().Name);
+        }
+        finally { assignmentBusy = false; }
+    }
+    private DateTimeOffset? CurrentFetchedAt => activeTab switch
+    {
+        0 => state.Snapshot?.FetchedAt, 1 => trialState.Snapshot?.FetchedAt,
+        2 => correctiveState.Snapshot?.FetchedAt, _ => installmentState.Snapshot?.FetchedAt
+    };
+    private bool CurrentRefreshing => activeTab switch
+    {
+        0 => state.Refreshing, 1 => trialState.Refreshing, 2 => correctiveState.Refreshing, _ => installmentState.Refreshing
+    };
+    private string ActiveSearch => (activeTab switch { 0 => search, 1 => trialSearch, 2 => correctiveSearch, _ => installmentSearch }).Trim();
+    private bool onlyMine, myFilterBusy;
+    private FinanceTableDisplayFilter[] MineFilters => onlyMine ? [new("mine", "assignee", "= Aan mij toegewezen")] : [];
+    private void RemoveMineFilter(string id) { if (id == "mine") { onlyMine = false; myFilterError = null; } }
+    private string[] myCodes = [];
+    private string? myFilterError;
+    private bool IsFiltered => onlyMine || CurrentTable.Filters.Count > 0 || ActiveSearch.Length > 0;
+    private bool Mine(string? key) => FinanceCurrentAssignee.Matches(onlyMine, myCodes, AssignmentFor(key));
+    private async Task ToggleMine()
+    {
+        if (myFilterBusy) return;
+        myFilterError = null;
+        if (onlyMine) { RemoveMineFilter("mine"); return; }
+        myFilterBusy = true;
+        try
+        {
+            myCodes = await CurrentAssignee.GetCodesAsync(cancellation.Token);
+            onlyMine = true;
+            if (myCodes.Length == 0) myFilterError = "Er is geen BC-medewerker gekoppeld aan je inlogadres. Controleer het e-mailadres bij de verkoper in BC.";
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            myFilterError = "Je BC-medewerker kon niet worden bepaald. Probeer het opnieuw.";
+            Logger.LogWarning("Eigen toewijzingen bepalen mislukt ({ErrorType}).", ex.GetType().Name);
+        }
+        finally { myFilterBusy = false; }
+    }
+    private void RefreshActive()
+    {
+        if (activeTab == 0) Refresh(); else if (activeTab == 3) RefreshInstallments(); else RefreshWorkOrders();
+    }
+    private string[] FilterContracts() => tableStates[0].Apply(contracts.Where(number =>
+        Mine(FinanceAssignmentKey.Contract(number)) && FinanceTableSearch.Matches(number, ContractColumns, ContractValue, ActiveSearch)), ContractValue);
+    private InvoiceableProject[] FilterProjects() => CurrentTable.Apply(
+        (activeTab == 1 ? trialState : correctiveState).Snapshot?.Projects.Where(project =>
+            Mine(FinanceAssignmentKey.Project(project.JobNumber)) && FinanceTableSearch.Matches(project, ProjectColumns, ProjectValue, ActiveSearch)) ?? [], ProjectValue);
+    private InstallmentLine[] FilterInstallments() => tableStates[3].Apply(installmentState.Snapshot?.Lines.Where(line =>
+        Mine(FinanceAssignmentKey.Installment(line)) && FinanceTableSearch.Matches(line, InstallmentColumns, InstallmentValue, ActiveSearch)) ?? [], InstallmentValue);
+    private static readonly FinanceTableColumn[] ContractColumns = [
+        new("number", "Contractnummer"), new("description", "Omschrijving"),
+        new("date", "Datum laatste onderhoud", FinanceColumnKind.Date), new("amount", "Bedrag", FinanceColumnKind.Number),
+        new("notes", "Bijzonderheden facturatie"), new("planning", "Factureerbare planningsregels"), new("assignee", "Toegewezen aan")];
+    private static readonly FinanceTableColumn[] ProjectColumns = [
+        new("number", "Projectnummer"), new("type", "Type werkorder"), new("date", "Datum laatste onderhoud", FinanceColumnKind.Date),
+        new("customer", "Factuurklantnummer"), new("amount", "Bedrag", FinanceColumnKind.Number),
+        new("notes", "Bijzonderheden facturatie"), new("assignee", "Toegewezen aan")];
+    private static readonly FinanceTableColumn[] InstallmentColumns = [new("description", "Beschrijving"),
+        new("customerNumber", "Klantnummer"), new("customerName", "Klant"), new("date", "Geplande Factuurdatum", FinanceColumnKind.Date),
+        new("amount", "Invoice_Amount", FinanceColumnKind.Number), new("assignee", "Toegewezen aan")];
+    private readonly FinanceTableState[] tableStates = [new(ContractColumns), new(ProjectColumns), new(ProjectColumns), new(InstallmentColumns)];
+    private FinanceTableState CurrentTable => tableStates[activeTab];
+    private void TableChanged() => StateHasChanged();
+
+    private object? ContractValue(string number, string key) => key switch
+    {
+        "number" or "planning" => number,
+        "description" => state.Snapshot?.Descriptions?.GetValueOrDefault(number),
+        "date" => state.Snapshot?.LastMaintenanceDates?.GetValueOrDefault(number),
+        "amount" => state.Snapshot?.Amounts is { } amounts && amounts.TryGetValue(number, out var amount) ? amount : null,
+        "notes" => NotesText(ContractLocations(number)),
+        "assignee" => AssignmentLabel(FinanceAssignmentKey.Contract(number)),
+        _ => null
+    };
+    private object? ProjectValue(InvoiceableProject project, string key) => key switch
+    {
+        "number" => project.JobNumber, "type" => project.TypeLabel, "date" => project.LastMaintenanceDate,
+        "customer" => project.BillToCustomerNumber, "amount" => project.Amount, "notes" => NotesText(project.Locations),
+        "assignee" => AssignmentLabel(FinanceAssignmentKey.Project(project.JobNumber)), _ => null
+    };
+    private object? InstallmentValue(InstallmentLine line, string key) => key switch
+    {
+        "description" => line.Description, "customerNumber" => line.CustomerNumber, "customerName" => line.CustomerName,
+        "date" => line.PlannedInvoiceDate > DateOnly.MinValue ? line.PlannedInvoiceDate : null,
+        "amount" => line.InvoiceAmount, "assignee" => AssignmentLabel(FinanceAssignmentKey.Installment(line)), _ => null
+    };
+    private string installmentSearch = "";
+    private InstallmentState installmentState = new(null, false, null);
+    private readonly string[] tabs = ["Contract", "Proefdraaien", "Correctief/Storing", "Termijnen"];
+    private readonly CancellationTokenSource cancellation = new();
+    private IReadOnlyList<string> contracts = [];
+    private int activeTab;
+    private string search = "";
+    private string trialSearch = "";
+    private string correctiveSearch = "";
+    private string WorkOrderSearch
+    {
+        get => activeTab == 1 ? trialSearch : correctiveSearch;
+        set { if (activeTab == 1) trialSearch = value; else correctiveSearch = value; }
+    }
+    private AMHub.Services.Finance.TrialWorkOrderState correctiveState = new(null, false, null);
+    private AMHub.Services.Finance.TrialWorkOrderState trialState = new(null, false, null);
+    private AMHub.Services.Finance.ContractOverviewState state = new(null, false, null);
+    private Task? polling;
+
+    protected override async Task OnInitializedAsync()
+    {
+        ReadState();
+        polling = Poll();
+        await Task.WhenAll(LoadAssignmentData(), ReadBillingNotes());
+    }
+
+    private void ReadState()
+    {
+        state = Overview.State;
+        contracts = state.Snapshot?.Contracts ?? [];
+        trialState = TrialOverview.State;
+        correctiveState = CorrectiveOverview.State;
+        installmentState = InstallmentOverview.State;
+    }
+
+    private void Refresh() { Overview.RequestRefresh(); ReadState(); }
+    private void RefreshInstallments() { InstallmentOverview.RequestRefresh(); ReadState(); }
+    private void RefreshWorkOrders()
+    {
+        if (activeTab == 1) TrialOverview.RequestRefresh(); else CorrectiveOverview.RequestRefresh();
+        ReadState();
+    }
+
+    private string MaintenanceDate(string number) =>
+        state.Snapshot?.LastMaintenanceDates?.GetValueOrDefault(number)?.ToString("dd-MM-yyyy") ?? "—";
+
+    private string ContractDescription(string number)
+    {
+        var description = state.Snapshot?.Descriptions?.GetValueOrDefault(number);
+        return string.IsNullOrWhiteSpace(description) ? "—" : description;
+    }
+
+    private string ContractAmount(string number) =>
+        state.Snapshot?.Amounts is { } amounts && amounts.TryGetValue(number, out var amount)
+            ? amount.ToString("C2", System.Globalization.CultureInfo.GetCultureInfo("nl-NL")) : "—";
+
+    private async Task Poll()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(3));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellation.Token))
+                await InvokeAsync(async () =>
+                {
+                    ReadState();
+                    if (!assignmentBusy) await LoadAssignmentData();
+                    if (activeTab is 0 or 1 or 2) await ReadBillingNotes();
+                    StateHasChanged();
+                });
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        cancellation.Cancel();
+        if (polling is not null) await polling;
+        cancellation.Dispose();
+    }
+}

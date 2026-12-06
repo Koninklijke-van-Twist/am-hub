@@ -53,6 +53,7 @@ jobs:
           mirror -R --delete \
           --exclude "^equipment-models\.json$" \
           --exclude "^appsettings\.Local\.json$" \
+          --exclude "^App_Data(/.*)?$" \
           --exclude "^data(/.*)?$" \
           ./publish .
 

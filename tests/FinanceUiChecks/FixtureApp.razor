@@ -1,0 +1,34 @@
+@page "/"
+@page "/billing"
+@page "/sc-check"
+@page "/bb/f/te-factureren-werk"
+@page "/bb/f/facturatieafspraken"
+@page "/bb/sc/rapporten"
+@page "/bb/algemeen"
+@using Microsoft.AspNetCore.Components.Web
+<!DOCTYPE html>
+<html lang="nl"><head><meta charset="utf-8" /><base href="/" />
+<link rel="stylesheet" href="@Assets["FinanceUiChecks.styles.css"]" />
+<style>body{font:16px Arial;padding:30px;color:#003b70}table{border-collapse:collapse;width:100%}td{padding:12px;border-bottom:1px solid #c9e5f0}input[type=checkbox]{width:16px;height:16px}</style>
+<HeadOutlet />
+</head><body>
+@if (Context.Request.Path.StartsWithSegments("/bb"))
+{
+    <AM_Hub.Components.Layout.NavMenu />
+    <AM_Hub.Components.Layout.HubSwitcher />
+    <AM_Hub.Components.Pages.BlackBelt.BlackBeltHome HubCode="@(Context.Request.Path == "/bb/algemeen" ? "algemeen" : Context.Request.Path.StartsWithSegments("/bb/sc") ? "sc" : "f")" PageCode="@(Context.Request.Path.StartsWithSegments("/bb/sc") ? "rapporten" : Context.Request.Path.Value!.EndsWith("/facturatieafspraken") ? "facturatieafspraken" : "te-factureren-werk")" />
+}
+else if (Context.Request.Path == "/sc-check")
+{
+    <AM_Hub.Components.Pages.ServiceCoordination.Reports />
+}
+else if (Context.Request.Path == "/billing")
+{
+    <AM_Hub.Components.Pages.Finance.BillingAgreements />
+}
+else
+{
+    <FixtureContent @rendermode="@(new InteractiveServerRenderMode(prerender: false))" />
+}
+<script src="@Assets["_framework/blazor.web.js"]"></script></body></html>
+@code { [CascadingParameter] public Microsoft.AspNetCore.Http.HttpContext Context { get; set; } = default!; }

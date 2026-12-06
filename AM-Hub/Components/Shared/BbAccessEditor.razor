@@ -1,0 +1,48 @@
+@inject AMHub.Services.HubManagement.BbAccessService Access
+@inject AMHub.Services.Finance.FinanceStaffDirectory Directory
+@using AMHub.Services.HubManagement
+<section class="access-settings">
+    <h2>Toegang tot BB-hub</h2>
+    @if (error is not null) { <p role="alert">@error</p> }
+    <ul>
+        <li><span>Lars Lissenberg (LL) · llissenberg@kvt.nl</span><small>Altijd toegang</small></li>
+        @foreach (var code in codes.Where(code => code != BbAccessService.BuiltinCode))
+        {
+            <li><span>@(people.FirstOrDefault(person => person.Code == code)?.DisplayName ?? code) (@(code))</span>
+                <button disabled="@busy" @onclick="() => Change(code, false)" aria-label="@($"BB-toegang {code} verwijderen")">Verwijderen</button></li>
+        }
+    </ul>
+    <form @onsubmit="Add" @onsubmit:preventDefault>
+        <label for="bb-access-person">Medewerker voor BB-toegang</label>
+        <select id="bb-access-person" @bind="choice" disabled="@busy">
+            <option value="">Kies medewerker...</option>
+            @foreach (var person in people.Where(person => !codes.Contains(person.Code)))
+            { <option value="@person.Code">@person.DisplayName (@person.Code)</option> }
+        </select>
+        <button type="submit" disabled="@(busy || choice.Length == 0)">Toegang toevoegen</button>
+    </form>
+    @if (notice is not null) { <p role="status">@notice</p> }
+</section>
+@code {
+    private string[] codes = [BbAccessService.BuiltinCode];
+    private IReadOnlyList<AMHub.Services.Finance.FinanceAssignee> people = [];
+    private string choice = "";
+    private bool busy;
+    private string? error, notice;
+    protected override async Task OnInitializedAsync()
+    {
+        busy = true;
+        try { codes = (await Access.ReadAsync()).Codes; people = await Directory.GetAsync(); }
+        catch (Exception) { error = "BB-toegang kon niet volledig worden geladen. Herlaad de pagina om het opnieuw te proberen."; }
+        finally { busy = false; }
+    }
+    private Task Add() => Change(choice, true);
+    private async Task Change(string code, bool selected)
+    {
+        if (busy || code.Length == 0) return;
+        busy = true; error = notice = null;
+        try { codes = (await Access.SetAsync(code, selected)).Codes; choice = ""; notice = selected ? "BB-toegang toegevoegd." : "BB-toegang verwijderd."; }
+        catch (Exception ex) { error = ex is UnauthorizedAccessException ? ex.Message : "De wijziging kon niet worden opgeslagen. Herlaad de pagina en probeer het opnieuw."; }
+        finally { busy = false; }
+    }
+}

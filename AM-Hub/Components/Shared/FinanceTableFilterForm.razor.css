@@ -1,0 +1,8 @@
+.column-filter-form { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; padding: 14px; margin: 0 0 16px; border: 1px solid #c9e5f0; background: #f4fbfe; color: #003b70; font-size: .85rem; }
+label { display: flex; flex-direction: column; gap: 5px; font-weight: 600; }
+input, select, button { padding: 8px 12px; border: 1px solid #c9e5f0; background: white; color: #1b2a3a; font: inherit; max-width: 100%; }
+button { color: #003b70; font-weight: 600; cursor: pointer; }
+button:hover { background: #eaf7fc; }
+input:focus-visible, select:focus-visible, button:focus-visible { outline: 3px solid #0099cc; outline-offset: 3px; }
+p { flex-basis: 100%; margin: 0; color: #a12626; }
+@media (max-width: 640px) { label { width: 100%; } }

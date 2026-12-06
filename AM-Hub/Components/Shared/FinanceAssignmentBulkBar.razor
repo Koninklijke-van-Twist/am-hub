@@ -1,0 +1,28 @@
+@using AMHub.Services.Finance
+@if (Count > 0)
+{
+    <form class="assignment-bar" @onsubmit="Assign" @onsubmit:preventDefault aria-label="Selectie toewijzen">
+        <span>@Count geselecteerd</span>
+        <select aria-label="Medewerker voor selectie" @bind="choice" disabled="@Disabled">
+            <option value="">Kies medewerker...</option>
+            <option value="clear">Toewijzing verwijderen</option>
+            @foreach (var person in People) { <option value="@("staff:" + person.Code)">@person.DisplayName (@person.Code)</option> }
+        </select>
+        <button type="submit" disabled="@(Disabled || choice.Length == 0)">@(Disabled ? "Even wachten..." : "Toewijzen")</button>
+        <button type="button" class="clear-selection" disabled="@Disabled" @onclick="Clear">Selectie opheffen</button>
+    </form>
+}
+@code {
+    [Parameter] public int Count { get; set; }
+    [Parameter] public IReadOnlyList<FinanceAssignee> People { get; set; } = [];
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public EventCallback<string?> AssignRequested { get; set; }
+    [Parameter] public EventCallback Clear { get; set; }
+    private string choice = "";
+    private async Task Assign()
+    {
+        if (Disabled || choice.Length == 0) return;
+        await AssignRequested.InvokeAsync(choice == "clear" ? null : choice["staff:".Length..]);
+        choice = "";
+    }
+}

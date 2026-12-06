@@ -38,12 +38,12 @@ class ReportStatus extends HTMLElement {
                 throw new Error(message || `De status kon niet worden gewijzigd (HTTP ${response.status}). Vernieuw de pagina en controleer je aanmelding.`);
             }
             const result = await response.json();
-            if (result.status !== target) throw new Error('Onverwacht antwoord. Controleer de status in BC voordat je opnieuw probeert.');
+            if (result.status !== target || typeof result.statusLabel !== 'string') throw new Error('Onverwacht antwoord. Controleer de status in BC voordat je opnieuw probeert.');
             this.checked = true;
             const status = this.closest('.workorder-information')?.querySelector('[data-workorder-status]');
-            if (status) status.textContent = result.status;
+            if (status) status.textContent = result.statusLabel;
             feedback.textContent = result.message;
-            button.textContent = `Status: ${result.status}`;
+            button.textContent = `Status: ${result.statusLabel}`;
         } catch (error) {
             feedback.setAttribute('role', 'alert');
             feedback.textContent = error instanceof TypeError

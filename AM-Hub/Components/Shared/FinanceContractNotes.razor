@@ -1,0 +1,24 @@
+@using AMHub.Services.Finance
+@if (!Ready)
+{
+    <span class="note-state">@(RefreshRequired ? "Ververs dit overzicht om de servicelocaties op te halen." : Unavailable ? "Bijzonderheden niet beschikbaar" : "Bijzonderheden worden geladen...")</span>
+}
+else
+{
+    var summary = FinanceBillingSummary.Format(Locations, Notes);
+    @if (summary.Length == 0)
+    {
+        <span class="note-state">Geen bijzonderheden vastgelegd</span>
+    }
+    else
+    {
+        <span class="billing-notes">@summary</span>
+    }
+}
+@code {
+    [Parameter] public bool Ready { get; set; }
+    [Parameter] public bool Unavailable { get; set; }
+    [Parameter] public bool RefreshRequired { get; set; }
+    [Parameter] public IReadOnlyList<ContractServiceLocation> Locations { get; set; } = [];
+    [Parameter] public IReadOnlyDictionary<string, FinanceBillingNote> Notes { get; set; } = new Dictionary<string, FinanceBillingNote>();
+}

@@ -15,6 +15,7 @@ public sealed class ReportWorkOrder
     [JsonPropertyName("Status")] public string Status { get; set; } = "";
     [JsonPropertyName("KVT_Service_Coordinator")] public string Coordinator { get; set; } = "";
     [JsonPropertyName("KVT_URL_Workorder_Report_PDF")] public string PdfUrl { get; set; } = "";
+    [JsonPropertyName("KVT_URL_Workorder_Report_Excel")] public string ExcelUrl { get; set; } = "";
     [JsonIgnore] public string? SafePdfUrl => Uri.TryCreate(PdfUrl, UriKind.Absolute, out var uri)
         && uri.Scheme == Uri.UriSchemeHttps && uri.UserInfo.Length == 0 ? uri.AbsoluteUri : null;
 }

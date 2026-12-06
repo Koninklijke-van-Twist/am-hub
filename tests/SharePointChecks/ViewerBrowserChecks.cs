@@ -34,7 +34,7 @@ static class ViewerBrowserChecks
             <section class="report-detail"><div class="report-layout"><div class="workorder-column"><header class="workorder-intro"><a class="back">Rapporten</a><h1>Werkorder WO2605670</h1><p>Rapport en werkordergegevens.</p></header>
             <aside class="workorder-information"><h2>Werkordergegevens</h2><dl class="order-summary"><div><dt>Taak</dt><dd>CO</dd></div><div><dt>Taakomschrijving</dt><dd>Correctief onderhoud</dd></div><div><dt>Monteur</dt><dd>Test monteur</dd></div></dl></aside></div>
             <section class="pdf-panel" aria-label="Monteursrapport">
-            <hub-pdf-viewer data-pdf-url="SOURCE" data-sharepoint-url="https://kvtnl.sharepoint.com/sites/BCDocumentRepository/test.pdf"></hub-pdf-viewer><p class="viewer-help">Open de PDF rechtstreeks in SharePoint als alternatief.</p></section></div></section></main>
+            <hub-pdf-viewer data-pdf-url="SOURCE" data-sharepoint-url="https://kvtnl.sharepoint.com/sites/BCDocumentRepository/test.pdf" data-excel-url="https://kvtnl.sharepoint.com/sites/BCDocumentRepository/test.xlsx"></hub-pdf-viewer><p class="viewer-help">Open de PDF rechtstreeks in SharePoint als alternatief.</p></section></div></section></main>
             <script type="module" src="js/report-pdf-viewer.mjs"></script></body></html>
             """.Replace("SOURCE", denied == true ? "denied.pdf" : "fixture.pdf"), "text/html"));
         await app.StartAsync();
@@ -47,6 +47,8 @@ static class ViewerBrowserChecks
             var errors = new List<string>();
             page.PageError += (_, error) => errors.Add(error);
             await page.GotoAsync(address + "/base/fixture");
+            await page.GetByRole(AriaRole.Link, new() { Name = "Open PDF in Sharepoint", Exact = true }).WaitForAsync();
+            Check((await page.GetByRole(AriaRole.Link, new() { Name = "Open Excel in Sharepoint", Exact = true }).GetAttributeAsync("href"))?.EndsWith("test.xlsx") == true, "Excel link must appear beside the PDF link");
             await page.WaitForFunctionAsync("document.querySelector('hub-pdf-viewer')?.getAttribute('aria-busy') === 'false'", null, new() { Timeout = 30000 });
             Check(await page.Locator(".hub-pdf-sheet").CountAsync() == 2, "Wide viewer must show two pages: " + await page.Locator(".hub-pdf-message").InnerTextAsync());
             Check((await page.Locator(".hub-pdf-position").InnerTextAsync()).Contains("1–2"), "Wide pagination wrong");

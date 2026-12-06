@@ -1,0 +1,8 @@
+.access-settings { padding: 24px; margin-top: 24px; border: 1px solid #c9e5f0; }
+h2 { color: #003b70; font-size: 1.4rem; }
+ul { padding: 0; list-style: none; }
+li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid #c9e5f0; }
+small { color: #5d6b78; }
+form { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+select, button { max-width: 100%; padding: 10px 14px; border: 1px solid #b1d6e8; background: #f4fbfe; color: #00529b; }
+[role=alert] { color: #a12626; }

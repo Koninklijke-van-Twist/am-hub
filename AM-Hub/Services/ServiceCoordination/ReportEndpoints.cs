@@ -36,7 +36,7 @@ public static class ReportEndpoints
             await reports.ChangeStatusAsync(number, status, context.User, context.RequestAborted);
             context.RequestServices.GetService<AMHub.Services.WorkOrders.WorkOrderDataCache>()?.Clear();
             if (context.Request.Headers.Accept.Any(value => value?.Contains("application/json", StringComparison.OrdinalIgnoreCase) == true))
-                return Results.Json(new { status, message = $"Status gewijzigd naar {status}." });
+                return Results.Json(new { status, statusLabel = ReportWorkOrderStatus.Display(status), message = $"Status gewijzigd naar {ReportWorkOrderStatus.Display(status)}." });
             if (status == "Signed") return Results.LocalRedirect($"{context.Request.PathBase}/sc/rapporten");
             return Results.LocalRedirect($"{context.Request.PathBase}/sc/rapporten?checked={Uri.EscapeDataString(number)}");
         }
@@ -44,7 +44,7 @@ public static class ReportEndpoints
         catch (BusinessCentralRequestException exception)
         {
             logs.CreateLogger("SC.Status").LogWarning("BC heeft het statusverzoek geweigerd (HTTP {StatusCode}).", exception.StatusCode);
-            return Results.Text(exception.Message, statusCode: 502);
+            return Results.Text(ReportWorkOrderStatus.TranslateMessage(exception.Message), statusCode: 502);
         }
         catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested) { return Results.StatusCode(499); }
         catch (OperationCanceledException)
