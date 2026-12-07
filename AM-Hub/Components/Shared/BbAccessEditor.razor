@@ -1,5 +1,6 @@
 @inject AMHub.Services.HubManagement.BbAccessService Access
 @inject AMHub.Services.Finance.FinanceStaffDirectory Directory
+@inject ILogger<BbAccessEditor> Logger
 @using AMHub.Services.HubManagement
 <section class="access-settings">
     <h2>Toegang tot BB-hub</h2>
@@ -32,8 +33,18 @@
     protected override async Task OnInitializedAsync()
     {
         busy = true;
-        try { codes = (await Access.ReadAsync()).Codes; people = await Directory.GetAsync(); }
-        catch (Exception) { error = "BB-toegang kon niet volledig worden geladen. Herlaad de pagina om het opnieuw te proberen."; }
+        var loadingDirectory = false;
+        try
+        {
+            codes = (await Access.ReadAsync()).Codes;
+            loadingDirectory = true;
+            people = await Directory.GetAsync();
+        }
+        catch (Exception ex)
+        {
+            error = SettingsLoadError.Describe(ex, loadingDirectory);
+            Logger.LogWarning("BB-toegang laden mislukt bij {Stage} ({ErrorType}).", loadingDirectory ? "Mimir-medewerkerslijst" : "instellingenopslag", ex.GetType().Name);
+        }
         finally { busy = false; }
     }
     private Task Add() => Change(choice, true);

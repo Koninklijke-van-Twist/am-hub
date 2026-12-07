@@ -13,6 +13,11 @@ internal static class BbAccessChecks
     public static async Task RunAsync()
     {
         static void Check(bool value, string message) { if (!value) throw new Exception(message); }
+        Check(SettingsLoadError.Describe(new UnauthorizedAccessException(), false).Contains("App_Data")
+            && SettingsLoadError.Describe(new InvalidOperationException("De Mímir-API-sleutel ontbreekt."), true).Contains("Mimir:ApiKey ontbreekt")
+            && SettingsLoadError.Describe(new HttpRequestException("private error", null, HttpStatusCode.Unauthorized), true).Contains("Mímir weigert")
+            && !SettingsLoadError.Describe(new Exception("secret-value"), true).Contains("secret-value"),
+            "Live diagnostics distinguish storage, configuration and Mimir access without exposing raw errors");
         var path = Path.Combine(Path.GetTempPath(), "bb-access-" + Guid.NewGuid().ToString("N"));
         var options = new Monitor(new FinanceOptions { ApiKey = "test", BaseUrl = "https://mimir.test/api/", Company = "Test" });
         var store = new BbAccessSettingsStore(new EnvironmentStub(path), options, TimeProvider.System);

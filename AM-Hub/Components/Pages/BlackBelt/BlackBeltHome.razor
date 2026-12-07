@@ -93,14 +93,21 @@
         busy = true;
         error = null;
         loaded = false;
+        var loadingDirectory = false;
         try
         {
             codes = ManagingGeneral ? (await HubSettings.ReadAsync()).Codes : ManagingCoordinators ? (await CoordinatorSettings.ReadAsync()).Codes : ManagingBilling ? (await BillingSettings.ReadCatalogAsync()).Editors : (await Settings.ReadAsync()).Codes;
+            loaded = true;
+            loadingDirectory = true;
             people = await Directory.GetAsync();
             choice = "";
             loaded = true;
         }
-        catch (Exception ex) { error = "De medewerkerinstellingen konden niet worden geladen."; Logger.LogWarning("BB-instellingen laden mislukt ({ErrorType}).", ex.GetType().Name); }
+        catch (Exception ex)
+        {
+            error = AMHub.Services.HubManagement.SettingsLoadError.Describe(ex, loadingDirectory);
+            Logger.LogWarning("BB-instellingen laden mislukt bij {Stage} ({ErrorType}).", loadingDirectory ? "Mimir-medewerkerslijst" : "instellingenopslag", ex.GetType().Name);
+        }
         finally { busy = false; }
     }
     private Task Add() => choice.Length == 0 ? Task.CompletedTask : Change(choice, true);
