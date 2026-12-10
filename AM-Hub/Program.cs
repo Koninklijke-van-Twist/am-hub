@@ -18,6 +18,8 @@ using Microsoft.Identity.Web;
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton<CoordinatorSettingsStore>();
 builder.Services.AddScoped<CoordinatorSettingsService>();
+builder.Services.AddSingleton<CoordinatorReportOverview>();
+builder.Services.AddHostedService(provider => provider.GetRequiredService<CoordinatorReportOverview>());
 
 builder.Configuration.AddJsonFile(
     "appsettings.Local.json",

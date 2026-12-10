@@ -26,13 +26,23 @@ public sealed class CoordinatorReportService(HttpClient http, AuthenticationStat
 
     public async Task<List<ReportWorkOrder>> GetAsync(CancellationToken token, string? selectedCoordinator = null)
     {
+        var code = await ResolveCoordinatorAsync(token, selectedCoordinator);
+        return await FetchForCoordinatorAsync(code, token);
+    }
+
+    public async Task<string> ResolveCoordinatorAsync(CancellationToken token, string? selectedCoordinator = null)
+    {
         token.ThrowIfCancellationRequested();
         var selection = selectedCoordinator?.Trim().ToUpperInvariant();
         if (selection is not null && !(await GetSelectableCoordinatorsAsync(token)).Contains(selection, StringComparer.OrdinalIgnoreCase))
             throw new CoordinatorLookupException("Deze servicecoördinatorcode kan niet worden gekozen.");
         var user = (await authentication.GetAuthenticationStateAsync()).User;
         var ownCode = await GetOwnCodeAsync(user, token);
-        var code = selection ?? ownCode;
+        return selection ?? ownCode;
+    }
+
+    internal async Task<List<ReportWorkOrder>> FetchForCoordinatorAsync(string code, CancellationToken token)
+    {
         var orders = await ReadSourceAsync<ReportWorkOrder>("LVS_MainWorkOrderCard", ReportFields,
             $"Status eq 'Uitgevoerd' and KVT_Service_Coordinator eq '{Escape(code)}'", token);
         var selected = orders.Where(order => order.Status == "Completed"
@@ -60,7 +70,7 @@ public sealed class CoordinatorReportService(HttpClient http, AuthenticationStat
         return family.Values.OrderByDescending(order => order.Date).ThenBy(order => order.Number).ToList();
     }
 
-    private const string ReportFields = "No,Parent_Work_Order_No,Task_Code,Task_Description,Main_Entity_Description,Resource_Name,Start_Date,Status,KVT_Service_Coordinator,KVT_URL_Workorder_Report_PDF,KVT_URL_Workorder_Report_Excel";
+    private const string ReportFields = "No,Parent_Work_Order_No,Task_Code,Task_Description,Main_Entity_Description,Resource_Name,Start_Date,Status,KVT_Report_Status,KVT_Status_Purchase_Order,KVT_Service_Coordinator,KVT_URL_Workorder_Report_PDF,KVT_URL_Workorder_Report_Excel";
 
     private async Task<List<ReportWorkOrder>> ReadRelatedAsync(string field, IEnumerable<string> numbers, CancellationToken token)
     {

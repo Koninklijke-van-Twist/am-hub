@@ -104,6 +104,34 @@ zichtbaar wanneer deze zelf of een directe child overeenkomt. Tijdens filteren
 klapt de familie automatisch open en worden uitsluitend overeenkomende children
 getoond; de parent kan als context zichtbaar blijven zonder zelf te voldoen.
 Sorteren behoudt de familie-indeling. Zonder filters werkt handmatig uitklappen.
-Bij openen wordt een verwijderbaar standaardfilter Datum = twee werkdagen geleden toegevoegd,
-volgens Europe/Amsterdam; zaterdag en zondag tellen niet mee. Vernieuwen voegt een verwijderd filter niet opnieuw toe;
-bij opnieuw openen van de pagina wordt het standaardfilter opnieuw berekend.
+Bij openen wordt geen automatisch datumfilter toegevoegd. Datumfilters kunnen handmatig worden ingesteld en verwijderd.
+
+## Achtergrondopslag van de rapportentabel
+
+De lijst wordt per geautoriseerde servicecoördinator bewaard in
+`App_Data/sc-reports-<scope-hash>.json`, gescheiden per Mímir-server, bedrijf en
+coördinatorcode. Deze bestanden vallen onder de bestaande App_Data-uitsluitingen
+in Git en de deploymentpipeline. Ze bevatten alleen volledig opgehaalde families.
+Een verse opgeslagen lijst wordt direct getoond; de eerste opbouw gebeurt op de
+achtergrond. Meerdere bezoekers delen één verversing. Er lopen maximaal twee
+coördinatorverversingen tegelijk. Het interval gebruikt Mimir:RefreshIntervalSeconds
+(standaard 300 seconden, minimum 60). Vernieuwen start een gedeelde achtergrondronde
+zonder de bestaande tabel te vervangen door een laadscherm voor alle werkorders.
+
+De tabel toont het laatste volledige ophaalmoment in Nederlandse tijd en geeft
+achtergrondverversing of mislukte verversing aan. Bij fouten blijft de vorige
+volledige lijst beschikbaar. Filteren, zoeken, sorteren en familie-uitklappen
+gebeuren lokaal. Verkopernamen laden apart en blokkeren de tabel niet.
+
+Voor het tonen van een lijst wordt de eigen medewerkerskaart nog steeds actueel
+via Mímir gecontroleerd. De BB-selectie wordt opnieuw gelezen; het intrekken van
+een geselecteerde coördinator wordt tijdens de bestaande pagina gevolgd en zet de
+pagina terug naar Mijn rapporten. Detailpagina, PDF-toegang en status-API gebruiken
+uitsluitend actuele controles en lezen nooit uit deze lijstcache.
+
+De SC-werkorderaanvragen bevatten ook KVT_Report_Status en KVT_Status_Purchase_Order.
+Deze tekstvelden worden als Rapport status en Inkooporder status getoond in de
+tabel en de detailpagina. Tabelzoekfunctie, sorteren en kolomfilters nemen beide
+velden mee. Lege waarden worden als een streepje getoond. De waarden blijven
+losstaan van de gewone werkorderstatus. Snapshots bewaren beide velden; een oud
+overzicht krijgt ze na de volgende volledige achtergrondverversing of Vernieuwen.

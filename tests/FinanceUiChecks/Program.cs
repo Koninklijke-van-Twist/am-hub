@@ -32,6 +32,8 @@ builder.Services.AddAuthorization(options => options.AddPolicy(AMHub.Services.Hu
 builder.Services.Configure<AMHub.Configuration.BusinessCentralOptions>(options => { options.BaseUrl = "https://bc.test/ODataV4/"; options.Company = "Test"; });
 builder.Services.AddSingleton<AMHub.Services.ServiceCoordination.CoordinatorSettingsStore>();
 builder.Services.AddScoped<AMHub.Services.ServiceCoordination.CoordinatorSettingsService>();
+builder.Services.AddSingleton<AMHub.Services.ServiceCoordination.CoordinatorReportOverview>();
+builder.Services.AddHostedService(provider => provider.GetRequiredService<AMHub.Services.ServiceCoordination.CoordinatorReportOverview>());
 builder.Services.AddHttpClient<AMHub.Services.ServiceCoordination.CoordinatorReportService>()
     .ConfigurePrimaryHttpMessageHandler(() => new ScFixtureHandler());
 builder.Services.AddHttpClient("FinanceStaff").ConfigurePrimaryHttpMessageHandler(() => new BillingFixtureHandler());
@@ -196,10 +198,21 @@ try
     await page.GetByRole(AriaRole.Button, new() { Name = "Alice verwijderen", Exact = true }).ClickAsync();
     await page.GetByText("Er zijn nog geen medewerkers toegevoegd.").WaitForAsync();
     await page.GotoAsync(address + "/sc-check");
-    var defaultDate = AMHub.Services.ServiceCoordination.ReportDefaultDate.TwoWorkingDaysBefore(DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("Europe/Amsterdam")).DateTime));
-    await Assertions.Expect(page.Locator(".reports-page .column-filter")).ToContainTextAsync("= " + defaultDate.ToString("dd-MM-yyyy"));
-    await page.Locator(".reports-page .column-filter button").ClickAsync();
+    await Assertions.Expect(page.Locator(".reports-page .column-filter")).ToHaveCountAsync(0);
     await Assertions.Expect(page.Locator(".reports-page tbody tr")).ToHaveCountAsync(2);
+    await Assertions.Expect(page.GetByRole(AriaRole.Button, new() { Name = "Sorteren op Rapport status", Exact = true })).ToHaveCountAsync(1);
+    await page.GetByRole(AriaRole.Button, new() { Name = "Filter toevoegen voor Inkooporder status", Exact = true }).ClickAsync();
+    await page.GetByLabel("Waarde", new() { Exact = true }).FillAsync("Besteld");
+    await page.GetByRole(AriaRole.Button, new() { Name = "Filter toevoegen", Exact = true }).ClickAsync();
+    await Assertions.Expect(page.Locator(".reports-page .child-order")).ToHaveCountAsync(1);
+    await Assertions.Expect(page.Locator(".reports-page .child-order")).ToContainTextAsync("Goedgekeurd");
+    await page.Locator(".reports-page .column-filter button").ClickAsync();
+    await Assertions.Expect(page.Locator(".reports-page .column-filter")).ToHaveCountAsync(0);
+    await Assertions.Expect(page.Locator(".reports-page .table-footer")).ToContainTextAsync("Laatst volledig opgehaald:");
+    var scReads = ScFixtureHandler.Selections;
+    await page.ReloadAsync();
+    await Assertions.Expect(page.Locator(".reports-page tbody tr")).ToHaveCountAsync(2);
+    if (ScFixtureHandler.Selections != scReads) throw new Exception("Opening a warm SC overview must reuse the snapshot instead of fetching all workorders again");
     await page.GetByRole(AriaRole.Button, new() { Name = "Filter toevoegen voor Taak", Exact = true }).ClickAsync();
     await page.GetByLabel("Waarde", new() { Exact = true }).FillAsync("CO");
     await page.GetByRole(AriaRole.Button, new() { Name = "Filter toevoegen", Exact = true }).ClickAsync();

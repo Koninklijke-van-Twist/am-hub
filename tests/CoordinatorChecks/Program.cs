@@ -174,6 +174,7 @@ foreach (var status in new[] { "Open", "Completed" })
 }
 Console.WriteLine("Coordinator checks passed, including Checked write target, payload, ETag and transition validation.");
 await FamilyChecks.RunAsync();
+await OverviewChecks.RunAsync();
 
 sealed class FakeAuth : AuthenticationStateProvider
 {

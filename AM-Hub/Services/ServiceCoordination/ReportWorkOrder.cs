@@ -13,6 +13,8 @@ public sealed class ReportWorkOrder
     [JsonPropertyName("Resource_Name")] public string ResourceName { get; set; } = "";
     [JsonPropertyName("Start_Date")] public DateOnly? Date { get; set; }
     [JsonPropertyName("Status")] public string Status { get; set; } = "";
+    [JsonPropertyName("KVT_Report_Status")] public string? ReportStatus { get; set; }
+    [JsonPropertyName("KVT_Status_Purchase_Order")] public string? PurchaseOrderStatus { get; set; }
     [JsonPropertyName("KVT_Service_Coordinator")] public string Coordinator { get; set; } = "";
     [JsonPropertyName("KVT_URL_Workorder_Report_PDF")] public string PdfUrl { get; set; } = "";
     [JsonPropertyName("KVT_URL_Workorder_Report_Excel")] public string ExcelUrl { get; set; } = "";

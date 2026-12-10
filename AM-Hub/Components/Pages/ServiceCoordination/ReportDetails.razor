@@ -35,6 +35,8 @@
             <div><dt>Datum</dt><dd>@(order.Date is { } date && date != DateOnly.MinValue ? date.ToString("dd-MM-yyyy") : "—")</dd></div>
             <div><dt>Servicecoördinator</dt><dd>@order.Coordinator</dd></div>
             <div><dt>Status</dt><dd data-workorder-status>@ReportWorkOrderStatus.Display(order.Status)</dd></div>
+            <div><dt>Rapport status</dt><dd>@(string.IsNullOrWhiteSpace(order.ReportStatus) ? "—" : order.ReportStatus)</dd></div>
+            <div><dt>Inkooporder status</dt><dd>@(string.IsNullOrWhiteSpace(order.PurchaseOrderStatus) ? "—" : order.PurchaseOrderStatus)</dd></div>
         </dl>
         </aside>
         </div>

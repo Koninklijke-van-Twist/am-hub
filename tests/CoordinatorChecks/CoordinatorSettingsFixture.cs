@@ -15,7 +15,7 @@ internal static class CoordinatorSettingsFixture
             foreach (var code in new[] { "MDM", "RK", "SH", "VBR" }) store.SetAsync(code, true, "test").GetAwaiter().GetResult();
         return store;
     }
-    private sealed class TestEnvironment : IWebHostEnvironment
+    internal sealed class TestEnvironment : IWebHostEnvironment
     {
         public string ApplicationName { get; set; } = "checks";
         public string EnvironmentName { get; set; } = "Development";
